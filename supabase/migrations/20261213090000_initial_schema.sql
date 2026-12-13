@@ -211,7 +211,16 @@ create table if not exists public.operations (
   hlc            text        not null,
   device_id      text        not null,
   user_id        uuid        not null,
-  group_id       uuid        references public.groups (id) on delete cascade,
+  -- Deliberately NOT a foreign key to public.groups. The log is upstream of
+  -- the materialised tables: the very first operation a device pushes for a
+  -- new group is the one that creates that group's row. A reference here
+  -- would be checked by an RI constraint trigger that Postgres fires *before*
+  -- operations_materialise (see 20261213090200), so the insert would fail and
+  -- an offline-created group could never be synced at all. group_id is a
+  -- routing key -- it is what the pull query and the RLS policies filter on --
+  -- not a reference. Rows orphaned by a deleted group are harmless: nobody can
+  -- read them, because no one is a member of a group that does not exist.
+  group_id       uuid,
   created_at     timestamptz not null default now(),
   -- Assigned by the database, not the client: the pull cursor must advance in
   -- the order the server accepted operations, which no client clock can know.

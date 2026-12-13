@@ -33,6 +33,14 @@
 -- Field-level last-writer-wins against `field_hlc`, identical to
 -- `src/sync/merge.ts`. The two implementations must agree, which is why both
 -- are written against the same rule rather than each being "clever".
+--
+-- ## It is also the authorisation boundary
+--
+-- RLS can check that an operation names a group the caller belongs to. It
+-- cannot cheaply check that the operation's `row_id` is *in* that group, and
+-- both values come from the client. The trigger can, because it has to read
+-- the existing row anyway -- so the row/group invariants live here. See the
+-- guard at the top of the function.
 
 -- ---------------------------------------------------------------------------
 -- FORCE must go: the materialiser runs as the table owner
@@ -62,30 +70,145 @@ create or replace function public.apply_operation()
   set search_path = public
 as $$
 declare
-  existing   jsonb;
-  merged     jsonb;
-  clocks     jsonb;
-  field_key  text;
-  field_val  jsonb;
-  field_at   text;
+  existing    jsonb;
+  merged      jsonb;
+  clocks      jsonb;
+  field_key   text;
+  field_val   jsonb;
+  field_at    text;
   assignments text;
+  statement   text;
+  author      uuid;
 begin
-  -- Only the six synced tables are reachable: `table_name` is constrained by a
-  -- CHECK in the schema migration, so the format() below can never be pointed
-  -- at an arbitrary relation.
+  -- -------------------------------------------------------------------------
+  -- 1. The operation must be entitled to the row it names
+  -- -------------------------------------------------------------------------
+  --
+  -- `operations_insert` checks `group_id`. Nothing there ties `row_id` to that
+  -- group, and the client chooses both. Without the checks below, a member of
+  -- any group -- including one they created a moment ago for the purpose --
+  -- could push an operation carrying their own `group_id` and the `row_id` of
+  -- a row in someone else's group, and this merge would faithfully apply it.
+  -- Row ids are random uuids, so they cannot be guessed, but anyone who has
+  -- left a group, or been removed from one, still remembers every id in it.
+  --
+  -- These are invariants the client already maintains. They are restated here
+  -- because this is the only place a hostile client cannot skip them.
+  if new.table_name = 'users' then
+    if new.group_id is not null or new.row_id <> new.user_id then
+      raise exception
+        'operation %: a users row is written only by its owner, with no group',
+        new.op_id using errcode = 'check_violation';
+    end if;
+    -- Restated from `operations_insert` so that it also holds for the row as
+    -- it is now, not only as it was when the policy ran.
+    if auth.uid() is not null and not public.may_write_user_row(new.row_id) then
+      raise exception 'operation %: profile % belongs to another account',
+        new.op_id, new.row_id using errcode = 'insufficient_privilege';
+    end if;
+  elsif new.table_name = 'groups' then
+    -- The client writes a group's own id as the operation's group_id.
+    if new.group_id is distinct from new.row_id then
+      raise exception 'operation %: a groups row is its own group', new.op_id
+        using errcode = 'check_violation';
+    end if;
+  elsif new.group_id is null then
+    raise exception 'operation %: % rows belong to a group',
+      new.op_id, new.table_name using errcode = 'check_violation';
+  end if;
+
   execute format('select to_jsonb(t) from public.%I t where t.id = $1', new.table_name)
     into existing
     using new.row_id;
 
-  if existing is null then
-    -- First time this row has been seen. Every field it carries is at this
-    -- operation's version.
-    select coalesce(jsonb_object_agg(key, to_jsonb(new.hlc)), '{}'::jsonb)
-      into clocks
-      from jsonb_each(new.changed_fields);
+  if existing is not null and new.table_name not in ('users', 'groups') then
+    if (existing ->> 'group_id') is distinct from new.group_id::text then
+      raise exception 'operation %: row % belongs to another group',
+        new.op_id, new.row_id using errcode = 'check_violation';
+    end if;
+  end if;
 
-    merged := new.changed_fields
-      || jsonb_build_object('id', to_jsonb(new.row_id), 'hlc', to_jsonb(new.hlc), 'field_hlc', clocks);
+  -- `operations_insert` has to let a non-member send two kinds of operation:
+  -- the one that creates a group, and the one that adds them to a group they
+  -- hold an invite to. Both of those *create* a row. Pointed at a row that
+  -- already exists, the first would rename or tombstone somebody else's group
+  -- and the second would overwrite somebody else's membership and take their
+  -- place in it. So changing a row that already exists always requires real
+  -- membership of its group, whichever opening let the operation through.
+  --
+  -- `author` is null only for a caller that is not an app user at all. Such a
+  -- caller cannot have come through `operations_insert`, whose first condition
+  -- is `user_id = current_app_user_id()` -- it is the table owner or
+  -- service_role, bypassing RLS, for whom a membership check means nothing.
+  -- Group membership is not a meaningful question about them, so it is not
+  -- asked; the invariants above, which are about the data and not about who is
+  -- asking, still are.
+  author := public.current_app_user_id();
+
+  if author is not null
+     and existing is not null
+     and new.table_name <> 'users'
+     and new.group_id not in (select public.my_group_ids())
+  then
+    raise exception 'operation %: not a member of group %', new.op_id, new.group_id
+      using errcode = 'insufficient_privilege';
+  end if;
+
+  -- -------------------------------------------------------------------------
+  -- 2. The merge
+  -- -------------------------------------------------------------------------
+  if existing is null then
+    -- First time this row has been materialised. Fold *every* operation
+    -- recorded for it, oldest clock first -- not just this one.
+    --
+    -- An edit can reach the server before the create it edits: one device
+    -- pushes its own outbox in order, but two devices do not coordinate, and a
+    -- failed push leaves a gap that a second device can slip through.
+    -- Materialising the edit by itself would then lose it, because the create
+    -- arrives afterwards carrying an older clock for the same field. Folding
+    -- the log instead depends only on the log, so it gives the same row no
+    -- matter what order the operations landed in -- and it costs one extra
+    -- query per row in its whole lifetime.
+    merged := '{}'::jsonb;
+    clocks := '{}'::jsonb;
+
+    for field_key, field_val, field_at in
+      select e.key, e.value, o.hlc
+        from (
+          -- This operation is not in the table yet -- the trigger runs BEFORE
+          -- the insert -- so it has to be folded in explicitly.
+          select new.hlc as hlc, new.changed_fields as changed_fields,
+                 null::bigint as seq
+          union all
+          select o2.hlc, o2.changed_fields, o2.seq
+            from public.operations o2
+           where o2.table_name = new.table_name
+             and o2.row_id = new.row_id
+        ) o
+        cross join lateral jsonb_each(o.changed_fields) e
+       -- `seq` only breaks ties: two operations with one clock are the same
+       -- write replayed, so either order gives the same answer.
+       order by o.hlc collate "C", o.seq nulls last
+    loop
+      continue when field_key in ('id', 'hlc', 'field_hlc');
+      merged := jsonb_set(merged, array[field_key], field_val, true);
+      clocks := jsonb_set(clocks, array[field_key], to_jsonb(field_at), true);
+    end loop;
+
+    merged := merged || jsonb_build_object(
+      'id', to_jsonb(new.row_id),
+      'field_hlc', clocks,
+      'hlc', to_jsonb((
+        select max(s.hlc collate "C")
+          from (
+            select new.hlc as hlc
+            union all
+            select o.hlc from public.operations o
+             where o.table_name = new.table_name
+               and o.row_id = new.row_id
+          ) s
+      ))
+    );
   else
     clocks := coalesce(existing -> 'field_hlc', '{}'::jsonb);
     merged := existing;
@@ -129,6 +252,20 @@ begin
     );
   end if;
 
+  -- A group-scoped row may not be moved between groups, and may not be filed
+  -- under a group other than the one the operation was authorised against.
+  if new.table_name not in ('users', 'groups')
+     and merged ? 'group_id'
+     and (merged ->> 'group_id') is distinct from new.group_id::text
+  then
+    raise exception 'operation %: cannot file row % under group %',
+      new.op_id, new.row_id, new.group_id using errcode = 'check_violation';
+  end if;
+
+  -- -------------------------------------------------------------------------
+  -- 3. Write the row
+  -- -------------------------------------------------------------------------
+  --
   -- Build the assignment list from the catalogue, so adding a column to a
   -- synced table does not silently stop syncing that column.
   select string_agg(format('%1$I = excluded.%1$I', attname), ', ' order by attnum)
@@ -141,12 +278,30 @@ begin
 
   -- `merged` is a complete row, so inserting it and, on conflict, copying
   -- every column from `excluded` writes the same result either way.
-  execute format(
+  statement := format(
     'insert into public.%1$I select * from jsonb_populate_record(null::public.%1$I, $1)
        on conflict (id) do update set %2$s',
     new.table_name,
     assignments
-  ) using merged;
+  );
+
+  if existing is null then
+    -- A row the log cannot yet fill is not an error: the create is still in
+    -- flight. Keep the operation, leave the row unmaterialised, and let the
+    -- create build it -- it folds the log again, by then including the fields
+    -- gathered above. Raising here would fail the whole push, and the client
+    -- would retry the same batch forever, wedging sync permanently over an
+    -- operation that is perfectly valid.
+    begin
+      execute statement using merged;
+    exception
+      when not_null_violation or foreign_key_violation then
+        raise notice 'operation %: row % not materialised yet (%)',
+          new.op_id, new.row_id, sqlerrm;
+    end;
+  else
+    execute statement using merged;
+  end if;
 
   return new;
 end;
@@ -158,9 +313,24 @@ comment on function public.apply_operation() is
 
 revoke all on function public.apply_operation() from public;
 
+-- BEFORE, not AFTER, and that choice is load-bearing.
+--
+-- A push is one multi-row insert. Postgres evaluates an INSERT policy's WITH
+-- CHECK on each row *after* that row's BEFORE triggers but *before* any AFTER
+-- trigger fires. `operations_insert` asks whether the caller is a member of
+-- the operation's group, and the answer comes from `group_members`, which this
+-- trigger is what fills in.
+--
+-- So with an AFTER trigger, every row in a batch is checked against the
+-- membership that existed when the statement began. A group created offline
+-- would sync its first operation and have every later one in the same batch
+-- rejected -- the rename, the members, every expense -- because the
+-- membership that authorises them is materialised only once the statement is
+-- over. Running BEFORE makes each row's effects visible to the next row's
+-- check, which is exactly the causal order the client wrote them in.
 drop trigger if exists operations_materialise on public.operations;
 create trigger operations_materialise
-  after insert on public.operations
+  before insert on public.operations
   for each row
   execute function public.apply_operation();
 
@@ -232,20 +402,75 @@ grant execute on function public.group_for_invite(text) to authenticated;
 -- only yourself. It is not a hole for reading data — the select policies are
 -- unchanged, and a group id is a random uuid that non-members never see except
 -- through `group_for_invite` above.
+-- 3. Let a caller write their own profile row, including the first time.
+--
+-- Another chicken-and-egg: `current_app_user_id()` resolves a users row *from*
+-- `auth_user_id`, so before that row reaches the server a signed-in caller has
+-- no app identity, and a policy keyed on one would reject the very operation
+-- that gives them it. A device also writes its users row offline, before any
+-- account exists, so the operation that creates the row carries no
+-- `auth_user_id` at all -- the later sign-in operation adds it. Both have to
+-- be accepted.
+--
+-- The rule that covers all of it: a users row may be written while it is
+-- unclaimed, and after that only by the account that claimed it. Claiming is
+-- one-way, so a row cannot be taken from its owner.
+create or replace function public.may_write_user_row(p_row_id uuid)
+  returns boolean
+  language sql
+  stable
+  security definer
+  set search_path = public
+as $$
+  select auth.uid() is not null
+     and not exists (
+       select 1
+         from public.users u
+        where u.id = p_row_id
+          and u.auth_user_id is not null
+          and u.auth_user_id <> auth.uid()
+     );
+$$;
+
+comment on function public.may_write_user_row(uuid) is
+  'True when the given users row is unclaimed, or claimed by the caller. '
+  'Claiming is one-way, so a profile cannot be taken over.';
+
+revoke all on function public.may_write_user_row(uuid) from public;
+grant execute on function public.may_write_user_row(uuid) to authenticated;
+
 drop policy if exists operations_insert on public.operations;
 create policy operations_insert on public.operations
   for insert to authenticated
   with check (
-    user_id = public.current_app_user_id()
-    and (
-      group_id in (select public.my_group_ids())
-      or group_id is null
-      -- Joining: the operation must add the caller, as a member, and nothing
-      -- else. `changed_fields` is checked rather than trusted because this is
-      -- the one case where the caller is outside the group.
-      or (
-        table_name = 'group_members'
-        and changed_fields ->> 'user_id' = public.current_app_user_id()::text
+    -- Your own profile. This branch does not ask for an app identity, because
+    -- it is the operation that establishes one -- see may_write_user_row().
+    (
+      table_name = 'users'
+      and group_id is null
+      and row_id = user_id
+      and public.may_write_user_row(row_id)
+    )
+    or (
+      user_id = public.current_app_user_id()
+      and (
+        group_id in (select public.my_group_ids())
+        -- Joining: the operation must add the caller, as a member, and nothing
+        -- else. `changed_fields` is checked rather than trusted because this is
+        -- the one case where the caller is outside the group.
+        or (
+          table_name = 'group_members'
+          and changed_fields ->> 'user_id' = public.current_app_user_id()::text
+        )
+        -- Creating: you are not a member of a group until the operation
+        -- *after* the one that creates it, so creating a group is the other
+        -- thing a non-member must be able to do. Only your own: `created_by`
+        -- has to be you. Changing a group you are not in is still refused, by
+        -- the guard in apply_operation() -- this opening reaches new rows only.
+        or (
+          table_name = 'groups'
+          and changed_fields ->> 'created_by' = public.current_app_user_id()::text
+        )
       )
     )
   );
