@@ -44,10 +44,15 @@ reading "On this device". That is a legitimate way to demo it.
 
 In Supabase, **Authentication → URL Configuration**:
 
-- **Site URL**: `https://your-app.vercel.app`
+- **Site URL**: `https://splitsync-tau.vercel.app`
 - **Redirect URLs**: add both
-  - `https://your-app.vercel.app/**`
+  - `https://splitsync-tau.vercel.app/**`
   - `http://localhost:5173/**`
+
+The app passes `window.location.origin` as its redirect, so whichever origin
+you open it on must be on that list. Google Cloud needs no change: with
+Supabase-managed OAuth, Google only ever redirects to Supabase's own
+`/auth/v1/callback`, and Supabase does the hop back to the app.
 
 Without this the magic link lands on an "invalid redirect" error. The wildcard
 matters for preview deployments; add `https://*-your-team.vercel.app/**` too if

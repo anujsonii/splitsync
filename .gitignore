@@ -41,3 +41,5 @@ pnpm-debug.log*
 
 # Copied out of node_modules by scripts/copy-tesseract.mjs
 public/tesseract/
+.vercel
+.env*

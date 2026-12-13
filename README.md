@@ -7,7 +7,7 @@
 An offline-first expense splitter for India — every feature works on a plane,
 in a basement restaurant, or anywhere the signal drops.
 
-Live demo: _not deployed yet — see [deployment](docs/deployment.md)_
+**[Live demo →](https://splitsync-tau.vercel.app)** · [Source](https://github.com/anujsonii/splitsync)
 
 [Sync engine](#the-sync-engine) · [Tech decisions](#tech-decisions-and-their-tradeoffs) · [Architecture](#architecture)
 
