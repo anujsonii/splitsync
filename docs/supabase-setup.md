@@ -30,9 +30,12 @@ Budget about 15 minutes.
    `supabase/migrations/20261213090100_rls_policies.sql` and **Run**.
 4. **New query** once more. Paste
    `supabase/migrations/20261213090200_materialise_operations.sql` and **Run**.
+5. And once more for
+   `supabase/migrations/20261213090300_lock_down_functions.sql`.
 
 Run them in that order. The policies reference tables the first file creates,
-and the third file replaces policies the second one defines.
+the third file replaces policies the second one defines, and the fourth
+adjusts privileges on functions the earlier ones create.
 
 What the third migration does is worth knowing, because it is where sync
 actually becomes safe: it installs a trigger that turns each pushed operation
@@ -42,8 +45,14 @@ at the same moment cannot overwrite each other. It then removes the clients'
 direct insert and update access to those tables, because with the trigger in
 place any direct write would bypass the merge.
 
+The fourth migration exists because of a Supabase default that is easy to
+miss: the platform grants `EXECUTE` on every new function in `public` to
+`anon` directly, and `revoke ... from public` does not remove a direct grant.
+Without it, the helper functions behind the policies are callable over
+`/rest/v1/rpc/` without signing in.
+
 > Prefer the CLI? `npx supabase link --project-ref <ref>` then
-> `npx supabase db push` applies all three in order.
+> `npx supabase db push` applies all four in order.
 
 ### Check it worked
 
@@ -70,17 +79,26 @@ where tgrelid = 'public.operations'::regclass
   and not tgisinternal;
 ```
 
-You should see `operations_materialise` and `operations_no_update`, both
-enabled (`O`). Without the first one, operations would sync between devices
-but no row would ever be written on the server — and because Row Level
-Security is keyed on `group_members`, which would stay empty, every request
-would then be denied.
+You should see three, all enabled (`O` or `A`):
 
-> **These migrations have not been run against a live project.** They are
-> written carefully but were authored without a Postgres instance to execute
-> them, so treat the first run as the real test. If a statement fails, the
-> error text and the line it names are usually enough to fix it — and nothing
-> is lost, because a failed migration leaves the project untouched.
+| Trigger | Why it matters |
+| --- | --- |
+| `operations_materialise` | Turns each pushed operation into a row. Without it no row is ever written on the server — and because Row Level Security is keyed on `group_members`, which would stay empty, every request would then be denied. |
+| `operations_authorise` | Checks at commit that every operation names a group you belong to. Deferred, because a push creates the membership its later rows rely on. |
+| `operations_no_update` | Keeps the log append-only. |
+
+> **These migrations have been executed, but not against Supabase.** They were
+> run end to end against PostgreSQL in WebAssembly ([PGlite]), with the `auth`
+> schema, `auth.uid()` and the platform roles stubbed in — enough to catch
+> every error that is about the SQL itself. Three things that only a real
+> project can confirm: that Supabase's own default privileges interact with
+> migration four as expected, that `pgcrypto` is present (the harness strips
+> that one line, since `gen_random_uuid()` is core Postgres anyway), and that
+> Realtime delivers `operations` inserts. Treat the first run as the test of
+> those. Nothing is lost if a statement fails: a failed migration leaves the
+> project untouched.
+
+[PGlite]: https://pglite.dev
 
 ## 3. Get your keys
 

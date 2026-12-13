@@ -47,6 +47,44 @@ as $$
     and gm.deleted = 0;
 $$;
 
+-- Whether the caller may write a given profile row.
+--
+--
+-- A chicken-and-egg: `current_app_user_id()` resolves a users row *from*
+-- `auth_user_id`, so before that row reaches the server a signed-in caller has
+-- no app identity, and a policy keyed on one would reject the very operation
+-- that gives them it. A device also writes its users row offline, before any
+-- account exists, so the operation that creates the row carries no
+-- `auth_user_id` at all -- the later sign-in operation adds it. Both have to
+-- be accepted.
+--
+-- The rule that covers all of it: a users row may be written while it is
+-- unclaimed, and after that only by the account that claimed it. Claiming is
+-- one-way, so a row cannot be taken from its owner.
+create or replace function public.may_write_user_row(p_row_id uuid)
+  returns boolean
+  language sql
+  stable
+  security definer
+  set search_path = public
+as $$
+  select auth.uid() is not null
+     and not exists (
+       select 1
+         from public.users u
+        where u.id = p_row_id
+          and u.auth_user_id is not null
+          and u.auth_user_id <> auth.uid()
+     );
+$$;
+
+comment on function public.may_write_user_row(uuid) is
+  'True when the given users row is unclaimed, or claimed by the caller. '
+  'Claiming is one-way, so a profile cannot be taken over.';
+
+revoke all on function public.may_write_user_row(uuid) from public;
+grant execute on function public.may_write_user_row(uuid) to authenticated;
+
 revoke all on function public.current_app_user_id() from public;
 revoke all on function public.my_group_ids() from public;
 grant execute on function public.current_app_user_id() to authenticated;
@@ -225,7 +263,25 @@ create policy operations_select on public.operations
   for select to authenticated
   using (
     group_id in (select public.my_group_ids())
-    or (group_id is null and user_id = public.current_app_user_id())
+    -- Your own operations, whatever they are about: you wrote them, so you can
+    -- read them back.
+    --
+    -- This clause is not a convenience. `ON CONFLICT DO NOTHING` -- which is
+    -- how a push stays idempotent -- makes Postgres apply this policy as a
+    -- conflict check on every row it inserts, so an operation the caller
+    -- cannot *read* is an operation they cannot *write*. Membership cannot
+    -- answer the question at the two moments that matter: the operation that
+    -- creates a group (you are not in it until the operation after), and the
+    -- operation that creates your profile (you have no app identity until it
+    -- lands). Without this, no group could ever be created.
+    or user_id = public.current_app_user_id()
+    -- And the profile operations of a caller who has no app identity yet.
+    or (
+      table_name = 'users'
+      and group_id is null
+      and row_id = user_id
+      and public.may_write_user_row(row_id)
+    )
   );
 
 -- An operation must be attributed to the caller: without this check, a member

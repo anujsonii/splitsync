@@ -77,6 +77,8 @@ declare
   field_val   jsonb;
   field_at    text;
   assignments text;
+  columns_in  text;
+  values_in   text;
   statement   text;
   author      uuid;
 begin
@@ -266,22 +268,36 @@ begin
   -- 3. Write the row
   -- -------------------------------------------------------------------------
   --
-  -- Build the assignment list from the catalogue, so adding a column to a
-  -- synced table does not silently stop syncing that column.
-  select string_agg(format('%1$I = excluded.%1$I', attname), ', ' order by attnum)
-    into assignments
+  -- Name the columns, rather than inserting a whole record.
+  --
+  -- `jsonb_populate_record(null::t, j)` yields NULL for every key `j` does not
+  -- carry -- and an explicit NULL in an INSERT suppresses the column default,
+  -- so `insert into t select *` would write NULL into `name`, `updated_by` and
+  -- `deleted` for any row the log does not mention them in, and the row would
+  -- fail its NOT NULL constraints instead of taking the defaults it was given.
+  -- Listing only the columns the merge actually has an opinion about leaves
+  -- the rest to their defaults on insert, and untouched on update.
+  --
+  -- The list comes from the catalogue, so adding a column to a synced table
+  -- does not silently stop syncing that column.
+  select string_agg(format('%I', attname), ', ' order by attnum),
+         string_agg(format('r.%I', attname), ', ' order by attnum),
+         string_agg(format('%1$I = excluded.%1$I', attname), ', ' order by attnum)
+           filter (where attname <> 'id')
+    into columns_in, values_in, assignments
     from pg_attribute
    where attrelid = format('public.%I', new.table_name)::regclass
      and attnum > 0
      and not attisdropped
-     and attname <> 'id';
+     and merged ? attname;
 
-  -- `merged` is a complete row, so inserting it and, on conflict, copying
-  -- every column from `excluded` writes the same result either way.
   statement := format(
-    'insert into public.%1$I select * from jsonb_populate_record(null::public.%1$I, $1)
-       on conflict (id) do update set %2$s',
+    'insert into public.%1$I (%2$s)
+       select %3$s from jsonb_populate_record(null::public.%1$I, $1) r
+       on conflict (id) do update set %4$s',
     new.table_name,
+    columns_in,
+    values_in,
     assignments
   );
 
@@ -402,75 +418,86 @@ grant execute on function public.group_for_invite(text) to authenticated;
 -- only yourself. It is not a hole for reading data — the select policies are
 -- unchanged, and a group id is a random uuid that non-members never see except
 -- through `group_for_invite` above.
--- 3. Let a caller write their own profile row, including the first time.
---
--- Another chicken-and-egg: `current_app_user_id()` resolves a users row *from*
--- `auth_user_id`, so before that row reaches the server a signed-in caller has
--- no app identity, and a policy keyed on one would reject the very operation
--- that gives them it. A device also writes its users row offline, before any
--- account exists, so the operation that creates the row carries no
--- `auth_user_id` at all -- the later sign-in operation adds it. Both have to
--- be accepted.
---
--- The rule that covers all of it: a users row may be written while it is
--- unclaimed, and after that only by the account that claimed it. Claiming is
--- one-way, so a row cannot be taken from its owner.
-create or replace function public.may_write_user_row(p_row_id uuid)
-  returns boolean
-  language sql
-  stable
-  security definer
-  set search_path = public
-as $$
-  select auth.uid() is not null
-     and not exists (
-       select 1
-         from public.users u
-        where u.id = p_row_id
-          and u.auth_user_id is not null
-          and u.auth_user_id <> auth.uid()
-     );
-$$;
-
-comment on function public.may_write_user_row(uuid) is
-  'True when the given users row is unclaimed, or claimed by the caller. '
-  'Claiming is one-way, so a profile cannot be taken over.';
-
-revoke all on function public.may_write_user_row(uuid) from public;
-grant execute on function public.may_write_user_row(uuid) to authenticated;
-
 drop policy if exists operations_insert on public.operations;
 create policy operations_insert on public.operations
   for insert to authenticated
   with check (
-    -- Your own profile. This branch does not ask for an app identity, because
-    -- it is the operation that establishes one -- see may_write_user_row().
-    (
+    -- Identity, and only identity. Group membership is checked by
+    -- operations_authorise below, which runs at the end of the transaction.
+    user_id = public.current_app_user_id()
+    -- Except for the operation that creates your profile, which is what gives
+    -- you an app identity in the first place. See may_write_user_row().
+    or (
       table_name = 'users'
       and group_id is null
       and row_id = user_id
       and public.may_write_user_row(row_id)
     )
-    or (
-      user_id = public.current_app_user_id()
-      and (
-        group_id in (select public.my_group_ids())
-        -- Joining: the operation must add the caller, as a member, and nothing
-        -- else. `changed_fields` is checked rather than trusted because this is
-        -- the one case where the caller is outside the group.
-        or (
-          table_name = 'group_members'
-          and changed_fields ->> 'user_id' = public.current_app_user_id()::text
-        )
-        -- Creating: you are not a member of a group until the operation
-        -- *after* the one that creates it, so creating a group is the other
-        -- thing a non-member must be able to do. Only your own: `created_by`
-        -- has to be you. Changing a group you are not in is still refused, by
-        -- the guard in apply_operation() -- this opening reaches new rows only.
-        or (
-          table_name = 'groups'
-          and changed_fields ->> 'created_by' = public.current_app_user_id()::text
-        )
-      )
-    )
   );
+
+-- ---------------------------------------------------------------------------
+-- Authorisation, checked once the transaction is complete
+-- ---------------------------------------------------------------------------
+--
+-- "You may only write operations for groups you belong to" cannot be an
+-- INSERT policy, because a policy is checked per row, against the state the
+-- statement started from -- and a push is one multi-row insert whose own
+-- earlier rows are what establish the membership its later rows rely on.
+-- Creating a group offline produces exactly that: create the group, add
+-- yourself, then every expense you entered before you had a signal. Checked
+-- per row, every operation after the first is refused; the group can never
+-- sync at all.
+--
+-- A deferred constraint trigger asks the same question at commit, when the
+-- transaction's own effects are visible. That is the honest formulation:
+-- whether a push is authorised is a property of the push, not of the order the
+-- rows happen to be in.
+--
+-- This permits one thing a per-row check would not: joining a group and using
+-- it in the same transaction. That is the invite flow, and it is deliberate --
+-- a group id is only learnable from a valid invite code, through
+-- group_for_invite(). What it does *not* permit is taking over a row that
+-- would itself grant membership; apply_operation() refuses to modify any
+-- existing row for a caller who is not already a member, and that check is
+-- immediate.
+create or replace function public.operations_authorised()
+  returns trigger
+  language plpgsql
+  security definer
+  set search_path = public
+as $$
+begin
+  -- No app identity means the caller did not come through `operations_insert`
+  -- -- they are the table owner or service_role, bypassing RLS entirely, and
+  -- group membership is not a meaningful question about them.
+  if public.current_app_user_id() is null then
+    return null;
+  end if;
+
+  -- Profile operations carry no group; `operations_insert` and
+  -- apply_operation() have already established that this one is the caller's.
+  if new.table_name = 'users' then
+    return null;
+  end if;
+
+  if new.group_id in (select public.my_group_ids()) then
+    return null;
+  end if;
+
+  raise exception 'operation %: not a member of group %', new.op_id, new.group_id
+    using errcode = 'insufficient_privilege';
+end;
+$$;
+
+comment on function public.operations_authorised() is
+  'Checks, at commit, that every operation names a group the caller belongs '
+  'to by then. Deferred because a push creates the membership it relies on.';
+
+revoke all on function public.operations_authorised() from public;
+
+drop trigger if exists operations_authorise on public.operations;
+create constraint trigger operations_authorise
+  after insert on public.operations
+  deferrable initially deferred
+  for each row
+  execute function public.operations_authorised();
