@@ -1,6 +1,7 @@
 import { Outlet } from 'react-router-dom';
 import { BottomNav } from '@/app/BottomNav';
 import { SyncStatusBadge } from '@/app/SyncStatusBadge';
+import { SyncStuckBanner } from '@/app/SyncStuckBanner';
 import { Toaster } from '@/components/ui/sonner';
 
 /**
@@ -34,6 +35,7 @@ export function AppLayout() {
       </header>
 
       <main id="main" className="mx-auto w-full max-w-2xl flex-1 px-4 pt-5 pb-24">
+        <SyncStuckBanner />
         <Outlet />
       </main>
 
