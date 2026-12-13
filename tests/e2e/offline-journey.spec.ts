@@ -50,18 +50,16 @@ async function freshStart(page: Page) {
  * people to ignore a suite.
  */
 async function waitForServiceWorker(page: Page) {
-  await page.waitForFunction(
-    () => navigator.serviceWorker.controller !== null,
-    undefined,
-    { timeout: 30_000 },
-  );
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null, undefined, {
+    timeout: 30_000,
+  });
   // Controlling is not the same as finished: precaching continues after the
   // worker activates, and a route chunk requested before it lands would still
   // go to the network.
   await page.waitForFunction(
     async () => {
       const names = await caches.keys();
-      const precache = names.find((name) => name.includes("precache"));
+      const precache = names.find((name) => name.includes('precache'));
       if (precache === undefined) {
         return false;
       }
