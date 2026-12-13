@@ -81,11 +81,11 @@ where tgrelid = 'public.operations'::regclass
 
 You should see three, all enabled (`O` or `A`):
 
-| Trigger | Why it matters |
-| --- | --- |
+| Trigger                  | Why it matters                                                                                                                                                                                                    |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `operations_materialise` | Turns each pushed operation into a row. Without it no row is ever written on the server — and because Row Level Security is keyed on `group_members`, which would stay empty, every request would then be denied. |
-| `operations_authorise` | Checks at commit that every operation names a group you belong to. Deferred, because a push creates the membership its later rows rely on. |
-| `operations_no_update` | Keeps the log append-only. |
+| `operations_authorise`   | Checks at commit that every operation names a group you belong to. Deferred, because a push creates the membership its later rows rely on.                                                                        |
+| `operations_no_update`   | Keeps the log append-only.                                                                                                                                                                                        |
 
 > **These migrations have been executed, but not against Supabase.** They were
 > run end to end against PostgreSQL in WebAssembly ([PGlite]), with the `auth`
