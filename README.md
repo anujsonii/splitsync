@@ -160,9 +160,10 @@ supabase/migrations/   # schema, RLS, the materialising trigger
 
 ## The sync engine
 
-This is the part that was worth building. No ElectricSQL, no PowerSync — about
-900 lines, and every rule in it is there because of a specific way distributed
-state goes wrong.
+This is the part that was worth building. No ElectricSQL, no PowerSync — ten
+modules and about 2,800 lines, a good share of that the commentary explaining
+why. Every rule in it is there because of a specific way distributed state goes
+wrong.
 
 ### Every write goes through one door
 

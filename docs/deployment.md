@@ -85,8 +85,9 @@ The things worth actually verifying, because they are the things that break:
 
 Everything here is free, and stays free at any plausible scale for this app:
 
-- **Vercel Hobby** — 100 GB bandwidth a month. The app is ~280 kB gzipped on
-  first load and served from cache afterwards.
+- **Vercel Hobby** — 100 GB bandwidth a month. The app is ~192 kB gzipped on
+  first load (182 kB of JavaScript, 10 kB of CSS) and served from cache
+  afterwards.
 - **Supabase Free** — 500 MB of Postgres and 5 GB of egress. The operation log
   is the only table that grows without bound; at a few hundred bytes per
   change, a very active group writes a few megabytes a year.
