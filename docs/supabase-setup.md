@@ -28,11 +28,22 @@ Budget about 15 minutes.
    You should see `Success. No rows returned`.
 3. **New query** again. Paste
    `supabase/migrations/20261213090100_rls_policies.sql` and **Run**.
+4. **New query** once more. Paste
+   `supabase/migrations/20261213090200_materialise_operations.sql` and **Run**.
 
-Order matters — the policies reference tables the first file creates.
+Run them in that order. The policies reference tables the first file creates,
+and the third file replaces policies the second one defines.
+
+What the third migration does is worth knowing, because it is where sync
+actually becomes safe: it installs a trigger that turns each pushed operation
+into a row, using the same field-level merge the client runs. That makes the
+database the only writer of those rows, so two people editing the same expense
+at the same moment cannot overwrite each other. It then removes the clients'
+direct insert and update access to those tables, because with the trigger in
+place any direct write would bypass the merge.
 
 > Prefer the CLI? `npx supabase link --project-ref <ref>` then
-> `npx supabase db push` applies both files in order.
+> `npx supabase db push` applies all three in order.
 
 ### Check it worked
 
@@ -49,6 +60,27 @@ order by tablename;
 ```
 
 If any table shows `false`, the second migration did not finish. Re-run it.
+
+Then confirm the materialiser is in place:
+
+```sql
+select tgname, tgenabled
+from pg_trigger
+where tgrelid = 'public.operations'::regclass
+  and not tgisinternal;
+```
+
+You should see `operations_materialise` and `operations_no_update`, both
+enabled (`O`). Without the first one, operations would sync between devices
+but no row would ever be written on the server — and because Row Level
+Security is keyed on `group_members`, which would stay empty, every request
+would then be denied.
+
+> **These migrations have not been run against a live project.** They are
+> written carefully but were authored without a Postgres instance to execute
+> them, so treat the first run as the real test. If a statement fails, the
+> error text and the line it names are usually enough to fix it — and nothing
+> is lost, because a failed migration leaves the project untouched.
 
 ## 3. Get your keys
 

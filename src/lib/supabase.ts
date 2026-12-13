@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { isSupabaseConfigured, supabaseCredentials } from '@/lib/supabase-config';
 
 /**
  * The Supabase client — optional by design.
@@ -10,29 +11,21 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
  *
  * Both values are safe in a browser bundle: the anon key grants only what Row
  * Level Security allows. The `service_role` key must never appear here.
+ *
+ * Import this module *dynamically*. It pulls in `@supabase/supabase-js`, and
+ * a user who never signs in should not pay for it. `isSupabaseConfigured` is
+ * re-exported from `@/lib/supabase-config`, which is safe to import eagerly.
  */
 
-const url = import.meta.env.VITE_SUPABASE_URL;
-const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-
-function isConfigured(value: string | undefined): value is string {
-  return (
-    value !== undefined &&
-    value !== '' &&
-    !value.startsWith('your-') &&
-    !value.includes('your-project-ref')
-  );
-}
-
-export const isSupabaseConfigured = isConfigured(url) && isConfigured(anonKey);
+export { isSupabaseConfigured };
 
 let client: SupabaseClient | null = null;
 
 export function getSupabase(): SupabaseClient | null {
-  if (!isSupabaseConfigured) {
+  if (supabaseCredentials === null) {
     return null;
   }
-  client ??= createClient(url as string, anonKey as string, {
+  client ??= createClient(supabaseCredentials.url, supabaseCredentials.anonKey, {
     auth: {
       // Cache the session so the app stays signed in offline after the first
       // login — the whole point of an offline-first app.

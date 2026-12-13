@@ -4,7 +4,18 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
-import { getSupabase } from '@/lib/supabase';
+
+/**
+ * Load the client on demand.
+ *
+ * This panel is the only place a signed-out user can reach Supabase, so the
+ * library is fetched when they actually try to sign in rather than on every
+ * page load. See `@/lib/supabase`.
+ */
+async function client() {
+  const { getSupabase } = await import('@/lib/supabase');
+  return getSupabase();
+}
 import { emailSchema } from '@/lib/schemas';
 import { useAsyncAction } from '@/hooks/useAsyncAction';
 import { useSession } from '@/features/auth/useSession';
@@ -54,7 +65,7 @@ export function SignInPanel() {
           disabled={pending}
           onClick={() => {
             void run(async () => {
-              const supabase = getSupabase();
+              const supabase = await client();
               // Local-only sign-out: the device keeps its data, it just stops
               // syncing. Wiping the database here would destroy anything
               // created offline and never pushed.
@@ -79,7 +90,7 @@ export function SignInPanel() {
     setError(null);
 
     const ok = await run(async () => {
-      const supabase = getSupabase();
+      const supabase = await client();
       if (supabase === null) {
         throw new Error('Sync is not configured');
       }
@@ -154,7 +165,7 @@ export function SignInPanel() {
         disabled={pending}
         onClick={() => {
           void run(async () => {
-            const supabase = getSupabase();
+            const supabase = await client();
             if (supabase === null) {
               throw new Error('Sync is not configured');
             }
