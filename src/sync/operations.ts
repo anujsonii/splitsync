@@ -19,9 +19,11 @@ import type { Operation, SyncedTable } from '@/db/types';
  *
  * `id` is redundant with `row_id`, and `hlc` is carried by the operation
  * itself — including them would let a malformed operation rewrite a row's
- * identity or its version.
+ * identity or its version. `field_hlc` is *derived* state: each receiver
+ * rebuilds it from the operations it has applied, so shipping it would both
+ * waste space and let one device overwrite another's version bookkeeping.
  */
-const EXCLUDED_FIELDS: ReadonlySet<string> = new Set(['id', 'hlc']);
+const EXCLUDED_FIELDS: ReadonlySet<string> = new Set(['id', 'hlc', 'field_hlc']);
 
 /**
  * Shallow diff of two rows.

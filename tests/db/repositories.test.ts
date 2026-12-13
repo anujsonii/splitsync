@@ -18,6 +18,7 @@ import {
 import { computeSplits } from '@/features/expenses/splits';
 import { signedPaise, type Paise } from '@/lib/money';
 import { decodeHlc } from '@/sync/hlc';
+import { applyOperations } from '@/sync/merge';
 
 const p = (value: number): Paise => signedPaise(value);
 
@@ -408,5 +409,59 @@ describe('isolation between groups', () => {
 
     expect(await listExpenses(second.group.id, harness.db)).toEqual([]);
     expect(await listMembers(second.group.id, harness.db)).toHaveLength(1);
+  });
+});
+
+describe('the write path and the sync log agree', () => {
+  it('stamps a field clock for exactly the fields its operation advertises', async () => {
+    // The receiving device derives field clocks from the operation. If the
+    // writer stamped a different set, the same history would produce
+    // different versions on different devices and the merge would diverge.
+    const { group } = await createGroup(harness.ctx, { name: 'Goa', emoji: '🏖️' });
+    harness.advance(100);
+    await updateGroup(harness.ctx, group.id, { name: 'Goa 2027' });
+
+    const stored = await harness.db.groups.get(group.id);
+    const ops = await harness.db.outbox.toArray();
+    const rename = ops.filter((op) => op.row_id === group.id).at(-1);
+
+    expect(Object.keys(rename?.changed_fields ?? {}).sort()).toEqual([
+      'name',
+      'updated_at',
+      'updated_by',
+    ]);
+    expect(rename?.changed_fields['name']).toBe('Goa 2027');
+    // Those three fields moved to the new version; the rest kept theirs.
+    expect(stored?.field_hlc['name']).toBe(rename?.hlc);
+    expect(stored?.field_hlc['updated_at']).toBe(rename?.hlc);
+    expect(stored?.field_hlc['emoji']).not.toBe(rename?.hlc);
+    expect(stored?.hlc).toBe(rename?.hlc);
+  });
+
+  it('replaying a local write onto a fresh device reproduces the same row', async () => {
+    // The real convergence check: take the operations this device queued,
+    // replay them into an empty store, and the row must come out identical
+    // to the one written directly — versions included.
+    const { group } = await createGroup(harness.ctx, { name: 'Goa', emoji: '🏖️' });
+    harness.advance(100);
+    await updateGroup(harness.ctx, group.id, { name: 'Goa 2027', emoji: '⛱️' });
+
+    const direct = await harness.db.groups.get(group.id);
+    const ops = (await harness.db.outbox.toArray()).filter((op) => op.row_id === group.id);
+    const replayed = applyOperations(new Map(), ops).get(group.id);
+
+    expect(replayed).toEqual(direct);
+  });
+
+  it('a no-op save queues nothing and leaves every version untouched', async () => {
+    const { group } = await createGroup(harness.ctx, { name: 'Goa', emoji: '🏖️' });
+    const before = await harness.db.groups.get(group.id);
+    const queuedBefore = await harness.db.outbox.count();
+
+    harness.advance(100);
+    await updateGroup(harness.ctx, group.id, { name: 'Goa', emoji: '🏖️' });
+
+    expect(await harness.db.outbox.count()).toBe(queuedBefore);
+    expect(await harness.db.groups.get(group.id)).toEqual(before);
   });
 });

@@ -1,4 +1,4 @@
-import type { ExpenseRow, ExpenseSplitRow, SplitType } from '@/db/types';
+import type { Draft, ExpenseRow, ExpenseSplitRow, SplitType } from '@/db/types';
 import { newId } from '@/lib/ids';
 import { sumPaise, type Paise } from '@/lib/money';
 import { expenseFormSchema, type ExpenseFormInput } from '@/lib/schemas';
@@ -47,12 +47,12 @@ export async function createExpense(
   ctx: WriteContext,
   groupId: string,
   { form, splits }: SaveExpenseInput,
-): Promise<ExpenseRow> {
+): Promise<Draft<ExpenseRow>> {
   const parsed = expenseFormSchema.parse(form);
   assertSplitsBalance(parsed.amount, splits);
 
   const now = ctx.now().toISOString();
-  const expense: ExpenseRow = {
+  const expense: Draft<ExpenseRow> = {
     id: newId(),
     group_id: groupId,
     description: parsed.description,
@@ -65,29 +65,25 @@ export async function createExpense(
     receipt_image: null,
     created_by: ctx.userId,
     created_at: now,
-    hlc: '',
     updated_by: ctx.userId,
     updated_at: now,
     deleted: 0,
   };
 
-  const { hlc: _hlc, ...expenseFields } = expense;
-  const writes: RowWrite[] = [rowWrite('expenses', expense.id, groupId, expenseFields)];
+  const writes: RowWrite[] = [rowWrite('expenses', expense.id, groupId, expense)];
 
   for (const split of splits) {
-    const row: ExpenseSplitRow = {
+    const row: Draft<ExpenseSplitRow> = {
       id: newId(),
       expense_id: expense.id,
       group_id: groupId,
       member_id: split.member_id,
       amount_paise: split.amount_paise,
-      hlc: '',
       updated_by: ctx.userId,
       updated_at: now,
       deleted: 0,
     };
-    const { hlc: _splitHlc, ...splitFields } = row;
-    writes.push(rowWrite('expense_splits', row.id, groupId, splitFields));
+    writes.push(rowWrite('expense_splits', row.id, groupId, row));
   }
 
   await applyWrites(ctx, writes);
@@ -135,19 +131,17 @@ export async function updateExpense(
   ];
 
   for (const split of splits) {
-    const row: ExpenseSplitRow = {
+    const row: Draft<ExpenseSplitRow> = {
       id: newId(),
       expense_id: expenseId,
       group_id: groupId,
       member_id: split.member_id,
       amount_paise: split.amount_paise,
-      hlc: '',
       updated_by: ctx.userId,
       updated_at: now,
       deleted: 0,
     };
-    const { hlc: _hlc, ...fields } = row;
-    writes.push(rowWrite('expense_splits', row.id, groupId, fields));
+    writes.push(rowWrite('expense_splits', row.id, groupId, row));
   }
 
   await applyWrites(ctx, writes);

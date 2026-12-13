@@ -1,4 +1,4 @@
-import type { GroupMemberRow } from '@/db/types';
+import type { Draft, GroupMemberRow } from '@/db/types';
 import { newId } from '@/lib/ids';
 import { addMemberSchema, type AddMemberInput } from '@/lib/schemas';
 import { applyWrites, rowWrite, type WriteContext } from '@/db/write';
@@ -14,7 +14,20 @@ import { applyWrites, rowWrite, type WriteContext } from '@/db/write';
  */
 
 /** Display name for a member, whoever they are. */
-export function memberDisplayName(member: GroupMemberRow, userName: string | undefined): string {
+/**
+ * Enough of a member to act on it: its own id and the group it belongs to.
+ *
+ * Narrower than `GroupMemberRow` on purpose, so these work equally on a row
+ * read back from Dexie and on a draft just returned by `addMember`.
+ */
+export type MemberRef = Pick<GroupMemberRow, 'id' | 'group_id'>;
+
+export function memberDisplayName(
+  // Only the identifying fields, so this works on a freshly created draft as
+  // well as on a stored row.
+  member: Pick<GroupMemberRow, 'guest_name' | 'email'>,
+  userName: string | undefined,
+): string {
   if (member.guest_name !== null && member.guest_name !== '') {
     return member.guest_name;
   }
@@ -28,11 +41,11 @@ export async function addMember(
   ctx: WriteContext,
   groupId: string,
   input: AddMemberInput,
-): Promise<GroupMemberRow> {
+): Promise<Draft<GroupMemberRow>> {
   const parsed = addMemberSchema.parse(input);
   const now = ctx.now().toISOString();
 
-  const member: GroupMemberRow = {
+  const member: Draft<GroupMemberRow> = {
     id: newId(),
     group_id: groupId,
     // An invited member has no account yet; `user_id` is filled in when they
@@ -41,20 +54,18 @@ export async function addMember(
     guest_name: parsed.kind === 'guest' ? parsed.name : (parsed.name ?? null),
     email: parsed.kind === 'invite' ? parsed.email : null,
     joined_at: now,
-    hlc: '',
     updated_by: ctx.userId,
     updated_at: now,
     deleted: 0,
   };
 
-  const { hlc: _hlc, ...fields } = member;
-  await applyWrites(ctx, [rowWrite('group_members', member.id, groupId, fields)]);
+  await applyWrites(ctx, [rowWrite('group_members', member.id, groupId, member)]);
   return member;
 }
 
 export async function renameMember(
   ctx: WriteContext,
-  member: GroupMemberRow,
+  member: MemberRef,
   name: string,
 ): Promise<void> {
   const trimmed = name.trim();
@@ -75,7 +86,7 @@ export async function renameMember(
  */
 export async function canRemoveMember(
   ctx: WriteContext,
-  member: GroupMemberRow,
+  member: MemberRef,
 ): Promise<{ readonly ok: boolean; readonly reason: string | null }> {
   const [paidCount, splitCount, settlementCount] = await Promise.all([
     ctx.db.expenses
@@ -103,7 +114,7 @@ export async function canRemoveMember(
   return { ok: true, reason: null };
 }
 
-export async function removeMember(ctx: WriteContext, member: GroupMemberRow): Promise<void> {
+export async function removeMember(ctx: WriteContext, member: MemberRef): Promise<void> {
   const { ok, reason } = await canRemoveMember(ctx, member);
   if (!ok) {
     throw new Error(reason ?? 'This member cannot be removed');

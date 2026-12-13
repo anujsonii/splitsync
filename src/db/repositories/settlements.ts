@@ -1,4 +1,4 @@
-import type { SettlementMethod, SettlementRow } from '@/db/types';
+import type { Draft, SettlementMethod, SettlementRow } from '@/db/types';
 import { newId } from '@/lib/ids';
 import { type Paise } from '@/lib/money';
 import { applyWrites, rowWrite, type WriteContext } from '@/db/write';
@@ -28,7 +28,7 @@ export async function recordSettlement(
   ctx: WriteContext,
   groupId: string,
   input: RecordSettlementInput,
-): Promise<SettlementRow> {
+): Promise<Draft<SettlementRow>> {
   if (input.from_member_id === input.to_member_id) {
     throw new SettlementValidationError('A person cannot settle up with themselves');
   }
@@ -49,7 +49,7 @@ export async function recordSettlement(
   }
 
   const now = ctx.now().toISOString();
-  const settlement: SettlementRow = {
+  const settlement: Draft<SettlementRow> = {
     id: newId(),
     group_id: groupId,
     from_member_id: input.from_member_id,
@@ -59,14 +59,12 @@ export async function recordSettlement(
     note: input.note ?? null,
     created_at: now,
     created_by: ctx.userId,
-    hlc: '',
     updated_by: ctx.userId,
     updated_at: now,
     deleted: 0,
   };
 
-  const { hlc: _hlc, ...fields } = settlement;
-  await applyWrites(ctx, [rowWrite('settlements', settlement.id, groupId, fields)]);
+  await applyWrites(ctx, [rowWrite('settlements', settlement.id, groupId, settlement)]);
   return settlement;
 }
 

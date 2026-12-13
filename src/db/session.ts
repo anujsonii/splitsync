@@ -44,6 +44,7 @@ export async function ensureLocalUser(database: SplitSyncDatabase): Promise<User
   const now = new Date().toISOString();
   const user: UserRow = {
     id: newId(),
+    auth_user_id: null,
     name: DEFAULT_USER_NAME,
     email: null,
     upi_id: null,
@@ -52,6 +53,10 @@ export async function ensureLocalUser(database: SplitSyncDatabase): Promise<User
     // there is no user to attribute it to yet, and it must not be pushed —
     // Phase 4 reconciles it with the real account.
     hlc: `000000000000000:00000:${deviceId}`,
+    // No field clocks: every field is at the zero version, so the first real
+    // write to any of them wins, and so does any incoming operation.
+    field_hlc: {},
+
     updated_by: '',
     updated_at: now,
     deleted: 0,

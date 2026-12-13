@@ -1,4 +1,4 @@
-import type { GroupMemberRow, GroupRow } from '@/db/types';
+import type { Draft, GroupMemberRow, GroupRow } from '@/db/types';
 import { newId, newInviteCode } from '@/lib/ids';
 import { createGroupSchema, type CreateGroupInput } from '@/lib/schemas';
 import { applyWrites, rowWrite, type WriteContext } from '@/db/write';
@@ -12,8 +12,8 @@ import { applyWrites, rowWrite, type WriteContext } from '@/db/write';
  */
 
 export interface CreateGroupResult {
-  readonly group: GroupRow;
-  readonly creatorMember: GroupMemberRow;
+  readonly group: Draft<GroupRow>;
+  readonly creatorMember: Draft<GroupMemberRow>;
 }
 
 /**
@@ -31,39 +31,35 @@ export async function createGroup(
   const { name, emoji } = createGroupSchema.parse(input);
   const now = ctx.now().toISOString();
 
-  const group: GroupRow = {
+  const group: Draft<GroupRow> = {
     id: newId(),
     name,
     emoji,
     created_by: ctx.userId,
     created_at: now,
     invite_code: newInviteCode(),
-    hlc: '',
     updated_by: ctx.userId,
     updated_at: now,
     deleted: 0,
   };
 
-  const creatorMember: GroupMemberRow = {
+  const creatorMember: Draft<GroupMemberRow> = {
     id: newId(),
     group_id: group.id,
     user_id: ctx.userId,
     guest_name: null,
     email: null,
     joined_at: now,
-    hlc: '',
     updated_by: ctx.userId,
     updated_at: now,
     deleted: 0,
   };
 
-  // `hlc` is assigned by applyWrites, which owns the clock.
-  const { hlc: _groupHlc, ...groupFields } = group;
-  const { hlc: _memberHlc, ...memberFields } = creatorMember;
-
+  // The drafts are written as-is: applyWrites owns the clock and stamps the
+  // versions, which is why a draft has none to strip.
   await applyWrites(ctx, [
-    rowWrite('groups', group.id, group.id, groupFields),
-    rowWrite('group_members', creatorMember.id, group.id, memberFields),
+    rowWrite('groups', group.id, group.id, group),
+    rowWrite('group_members', creatorMember.id, group.id, creatorMember),
   ]);
 
   return { group, creatorMember };

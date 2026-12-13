@@ -32,30 +32,62 @@ export type HlcTimestamp = string;
 /** IndexedDB cannot index booleans, so tombstones are stored as 0 | 1. */
 export type Flag = 0 | 1;
 
+/** Per-field versions: field name to the HLC of the write that last set it. */
+export type FieldClocks = Readonly<Record<string, HlcTimestamp>>;
+
 /**
  * Fields every synced row carries.
  *
- * `hlc` is the row's version: the merge compares it, not `updated_at`.
+ * `hlc` is the row's version — the highest HLC any write to it has carried.
+ * It orders rows in the activity feed and answers "has this row changed since
+ * I last looked", but it is *not* what conflict resolution compares.
+ *
+ * `field_hlc` is what makes the merge genuinely field-level. A single
+ * row-level version cannot express "Asha's amount is newer but Ravi's
+ * description is newer still": whichever write arrived last would own the
+ * whole row. Worse, it is not even *convergent* — with one version per row,
+ * whether a late-arriving older write may fill in a field depends on what
+ * arrived before it, so two devices replaying the same operations in different
+ * orders can disagree permanently. Recording the writer of each field
+ * separately makes every field resolve to its own highest-HLC write
+ * independently, which is order-insensitive by construction.
+ *
  * `updated_by` records which user made the change, for the activity feed.
  */
 export interface SyncMeta {
   readonly hlc: HlcTimestamp;
+  readonly field_hlc: FieldClocks;
   readonly updated_by: string;
   readonly updated_at: IsoTimestamp;
   readonly deleted: Flag;
 }
 
-export interface UserRow {
+/**
+ * A row as a repository supplies it.
+ *
+ * The version fields are deliberately absent: `applyWrites` owns the clock
+ * and derives both of them, so a repository that tried to supply them could
+ * only guess. Before this type existed they were filled with placeholder
+ * empty strings, which type-checked but meant a row literal did not say what
+ * it actually was.
+ */
+export type Draft<T extends SyncMeta> = Omit<T, 'hlc' | 'field_hlc'>;
+
+export interface UserRow extends SyncMeta {
   readonly id: string;
+  /**
+   * The Supabase `auth.users.id`, once this device has signed in.
+   *
+   * Separate from `id` on purpose: the app creates this row before any
+   * account exists and group_members already point at `id`, so signing in
+   * *links* an account rather than replacing the identity.
+   */
+  readonly auth_user_id: string | null;
   readonly name: string;
   readonly email: string | null;
   /** UPI virtual payment address, e.g. `asha@okaxis`. Optional. */
   readonly upi_id: string | null;
   readonly avatar_url: string | null;
-  readonly hlc: HlcTimestamp;
-  readonly updated_by: string;
-  readonly updated_at: IsoTimestamp;
-  readonly deleted: Flag;
 }
 
 export interface GroupRow extends SyncMeta {

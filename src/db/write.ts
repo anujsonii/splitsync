@@ -2,6 +2,7 @@ import type { Table } from 'dexie';
 import type { SplitSyncDatabase } from '@/db/db';
 import {
   META_KEYS,
+  type FieldClocks,
   type IsoTimestamp,
   type OutboxEntry,
   type SyncedRowByTable,
@@ -57,6 +58,29 @@ export function rowWrite<T extends SyncedTable>(
   return { table, id, groupId, changes };
 }
 
+/**
+ * Advance the field clocks for the fields this write touches.
+ *
+ * Fields the write did not touch keep whichever version last set them, so a
+ * later merge still knows that a concurrent edit elsewhere in the row is
+ * newer than *that* field and not newer than this one.
+ */
+function stampFieldClocks(
+  existing: Record<string, unknown> | undefined,
+  fields: readonly string[],
+  hlc: string,
+): FieldClocks {
+  const previous = existing?.['field_hlc'];
+  const next: Record<string, string> =
+    typeof previous === 'object' && previous !== null
+      ? { ...(previous as Record<string, string>) }
+      : {};
+  for (const field of fields) {
+    next[field] = hlc;
+  }
+  return next;
+}
+
 /** Every table a write may touch, so the transaction scope is always valid. */
 function transactionTables(db: SplitSyncDatabase): Table[] {
   return [
@@ -97,14 +121,18 @@ export async function applyWrites(
       // Diff the *requested* fields only. Including the metadata here would
       // make every write look like a change, so a no-op save would still
       // queue an operation and wake the sync engine for nothing.
-      const changedFields = diffFields(existing, write.changes);
-      if (isEmptyOperation(changedFields)) {
+      const diffed = diffFields(existing, write.changes);
+      if (isEmptyOperation(diffed)) {
         continue;
       }
 
       const hlc = ctx.clock.tick();
       const updatedAt: IsoTimestamp = ctx.now().toISOString();
       const metadata = { updated_at: updatedAt, updated_by: ctx.userId };
+      // The operation advertises exactly these fields, so stamping the same
+      // set locally keeps this device's field clocks identical to the ones
+      // every other device will derive from the operation.
+      const changedFields = { ...diffed, ...metadata };
 
       await table.put({
         ...(existing ?? {}),
@@ -112,12 +140,13 @@ export async function applyWrites(
         ...metadata,
         id: write.id,
         hlc,
+        field_hlc: stampFieldClocks(existing, Object.keys(changedFields), hlc),
       });
 
       const operation = buildOperation({
         table: write.table,
         rowId: write.id,
-        changedFields: { ...changedFields, ...metadata },
+        changedFields,
         hlc,
         deviceId: ctx.deviceId,
         userId: ctx.userId,

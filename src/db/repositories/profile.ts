@@ -27,3 +27,32 @@ export async function updateProfile(
   await applyWrites(ctx, [rowWrite('users', ctx.userId, null, changes)]);
   return changes;
 }
+
+/**
+ * Link this device's local user row to a signed-in Supabase account.
+ *
+ * Called whenever a session appears. It deliberately *keeps* the existing
+ * local user id: group memberships, expenses and settlements created before
+ * sign-in already reference it, and rewriting that id would orphan every one
+ * of them. The account is attached alongside, not swapped in.
+ *
+ * Idempotent — signing in again on the same device changes nothing, so it can
+ * run on every auth state change without guarding the call site.
+ */
+export async function linkAuthAccount(
+  ctx: WriteContext,
+  account: { readonly authUserId: string; readonly email: string | null },
+): Promise<void> {
+  const existing = await ctx.db.users.get(ctx.userId);
+  if (existing === undefined) {
+    return;
+  }
+
+  const changes: Partial<UserRow> = {
+    auth_user_id: account.authUserId,
+    // Only fill the email in if the person has not set one themselves.
+    ...(existing.email === null && account.email !== null ? { email: account.email } : {}),
+  };
+
+  await applyWrites(ctx, [rowWrite('users', ctx.userId, null, changes)]);
+}

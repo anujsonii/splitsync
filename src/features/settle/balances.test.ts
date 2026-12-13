@@ -11,6 +11,7 @@ const p = (value: number): Paise => signedPaise(value);
 
 const meta = {
   hlc: '000000000000001:00000:dev',
+  field_hlc: {},
   updated_by: 'u1',
   updated_at: '2026-12-13T09:00:00.000Z',
   deleted: 0 as const,
