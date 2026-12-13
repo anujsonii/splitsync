@@ -53,16 +53,26 @@ Without this the magic link lands on an "invalid redirect" error. The wildcard
 matters for preview deployments; add `https://*-your-team.vercel.app/**` too if
 you want sign-in to work on preview branches.
 
-## 5. Single-page routing
+## 5. What `vercel.json` is for
 
-Vercel serves `index.html` for unknown paths on a Vite project automatically,
-so `/groups/<id>` works on a hard refresh with no configuration.
+It is checked in, so none of this needs doing by hand. Three things in it are
+not defaults and matter:
 
-If you ever see a 404 there, add `vercel.json`:
+- **The SPA rewrite.** `/groups/<id>` is a client-side route; without the
+  catch-all to `index.html` a hard refresh on one is a 404. Vercel applies
+  rewrites only after looking for a real file, so this cannot shadow an asset.
+- **`Cache-Control: max-age=0, must-revalidate` on `sw.js`.** Everything else
+  in `dist` has a content hash in its name and is immutable for a year. The
+  service worker does not, so if it were cached the same way, a browser could
+  keep serving last month's app forever — and a PWA that cannot be updated is
+  worse than no PWA.
+- **`X-Frame-Options: DENY` and friends.** Cheap, and the app has no reason to
+  be framed by anyone.
 
-```json
-{ "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }] }
-```
+There is deliberately no Content-Security-Policy. Getting one right here means
+allowing `wasm-unsafe-eval` and `blob:` workers for Tesseract, and a CSP that
+is wrong in a way nobody notices until OCR breaks offline is worse than an
+honest absence. It is in [what I would do next](../README.md#what-i-would-do-next).
 
 ## Checking the deployment
 
