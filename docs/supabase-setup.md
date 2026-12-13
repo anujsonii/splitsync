@@ -30,12 +30,15 @@ Budget about 15 minutes.
    `supabase/migrations/20261213090100_rls_policies.sql` and **Run**.
 4. **New query** once more. Paste
    `supabase/migrations/20261213090200_materialise_operations.sql` and **Run**.
-5. And once more for
-   `supabase/migrations/20261213090300_lock_down_functions.sql`.
+5. And once more for each of the remaining three, in this order:
+   - `20261213090300_lock_down_functions.sql`
+   - `20261214100000_defer_identity_checks.sql`
+   - `20261214110000_defer_profile_ownership.sql`
 
 Run them in that order. The policies reference tables the first file creates,
-the third file replaces policies the second one defines, and the fourth
-adjusts privileges on functions the earlier ones create.
+the third file replaces policies the second one defines, the fourth adjusts
+privileges on functions the earlier ones create, and the last two replace
+checks the third one installed.
 
 What the third migration does is worth knowing, because it is where sync
 actually becomes safe: it installs a trigger that turns each pushed operation
@@ -51,8 +54,19 @@ miss: the platform grants `EXECUTE` on every new function in `public` to
 Without it, the helper functions behind the policies are callable over
 `/rest/v1/rpc/` without signing in.
 
+The fifth and sixth are one correction made twice, and they are the most
+interesting thing in this directory. A push is a _single multi-row insert_
+whose earlier rows establish the identity, profile ownership and group
+membership that its later rows depend on. An insert policy is evaluated per
+row against the state the statement began in, so it refused every operation
+after the first — a new account could not sign in, a group created offline
+could not sync, and a person who signed in twice had their queue wedged
+permanently. Both migrations move the check into a `DEFERRABLE INITIALLY
+DEFERRED` constraint trigger, which asks the question of the state the
+transaction _leaves_ rather than one it passes through.
+
 > Prefer the CLI? `npx supabase link --project-ref <ref>` then
-> `npx supabase db push` applies all four in order.
+> `npx supabase db push` applies all six in order.
 
 ### Check it worked
 
@@ -87,16 +101,16 @@ You should see three, all enabled (`O` or `A`):
 | `operations_authorise`   | Checks at commit that every operation names a group you belong to. Deferred, because a push creates the membership its later rows rely on.                                                                        |
 | `operations_no_update`   | Keeps the log append-only.                                                                                                                                                                                        |
 
-> **These migrations have been executed, but not against Supabase.** They were
-> run end to end against PostgreSQL in WebAssembly ([PGlite]), with the `auth`
-> schema, `auth.uid()` and the platform roles stubbed in — enough to catch
-> every error that is about the SQL itself. Three things that only a real
-> project can confirm: that Supabase's own default privileges interact with
-> migration four as expected, that `pgcrypto` is present (the harness strips
-> that one line, since `gen_random_uuid()` is core Postgres anyway), and that
-> Realtime delivers `operations` inserts. Treat the first run as the test of
-> those. Nothing is lost if a statement fails: a failed migration leaves the
-> project untouched.
+> **These migrations run on every commit, and have been run against a real
+> project.** `npm run test:sql` executes all six end to end against PostgreSQL
+> in WebAssembly ([PGlite]) — with the `auth` schema, `auth.uid()` and the
+> platform roles stubbed in — and then pushes operations through them as a
+> signed-in client would. That suite found seven defects that reading the SQL
+> did not; `supabase/tests/README.md` lists them. Three more turned up only on
+> a live project, and each is now pinned by a test in that suite.
+>
+> Nothing is lost if a statement fails: a failed migration leaves the project
+> untouched.
 
 [PGlite]: https://pglite.dev
 
