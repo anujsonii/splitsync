@@ -6,10 +6,13 @@ import { routes } from '@/app/routes';
 import { formatPaise } from '@/lib/money';
 import { CreateGroupDialog } from '@/features/groups/CreateGroupDialog';
 import { useGroupSummaries } from '@/features/groups/useGroups';
+import { OverallBalanceCard } from '@/features/settle/OverallBalanceCard';
+import { useWriteContext } from '@/hooks/useWriteContext';
 
 /** Home screen: every group you are part of, newest activity first. */
 export function GroupsPage() {
   const summaries = useGroupSummaries();
+  const ctx = useWriteContext();
   const navigate = useNavigate();
 
   return (
@@ -27,6 +30,8 @@ export function GroupsPage() {
           }}
         />
       </div>
+
+      <OverallBalanceCard currentUserId={ctx?.userId ?? null} />
 
       {/* undefined means the query has not resolved; [] means genuinely empty. */}
       {summaries === undefined ? (

@@ -31,6 +31,8 @@ import { useExpenses, useGroup, useMemberNames, useMembers } from '@/features/gr
 import { MembersPanel } from '@/features/groups/MembersPanel';
 import { ExpenseList } from '@/features/expenses/ExpenseList';
 import { ExpenseDialog } from '@/features/expenses/ExpenseDialog';
+import { BalancesPanel } from '@/features/settle/BalancesPanel';
+import { useGroupLedger } from '@/features/settle/useBalances';
 
 /** One group: its expenses, its people, and the actions on both. */
 export function GroupDetailPage() {
@@ -43,6 +45,7 @@ export function GroupDetailPage() {
   const members = useMembers(groupId);
   const expenses = useExpenses(groupId);
   const names = useMemberNames(groupId);
+  const ledger = useGroupLedger(groupId, ctx?.userId ?? null);
 
   const [editing, setEditing] = useState<ExpenseRow | undefined>(undefined);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -53,7 +56,8 @@ export function GroupDetailPage() {
     group === undefined ||
     members === undefined ||
     expenses === undefined ||
-    names === undefined
+    names === undefined ||
+    ledger === undefined
   ) {
     return (
       <div className="flex flex-col gap-4" aria-busy="true">
@@ -124,6 +128,9 @@ export function GroupDetailPage() {
           <TabsTrigger value="expenses" className="flex-1">
             Expenses
           </TabsTrigger>
+          <TabsTrigger value="balances" className="flex-1">
+            Balances
+          </TabsTrigger>
           <TabsTrigger value="members" className="flex-1">
             People
           </TabsTrigger>
@@ -150,6 +157,10 @@ export function GroupDetailPage() {
             }}
             onDelete={setDeletingExpense}
           />
+        </TabsContent>
+
+        <TabsContent value="balances" className="mt-4">
+          <BalancesPanel groupId={groupId} groupName={group.name} ledger={ledger} names={names} />
         </TabsContent>
 
         <TabsContent value="members" className="mt-4">

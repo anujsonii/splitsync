@@ -1,6 +1,13 @@
 import type { SplitSyncDatabase } from '@/db/db';
 import { db } from '@/db/db';
-import type { ExpenseRow, ExpenseSplitRow, GroupMemberRow, GroupRow, UserRow } from '@/db/types';
+import type {
+  ExpenseRow,
+  ExpenseSplitRow,
+  GroupMemberRow,
+  GroupRow,
+  SettlementRow,
+  UserRow,
+} from '@/db/types';
 import { ZERO_PAISE, sumPaise, type Paise } from '@/lib/money';
 
 /**
@@ -130,5 +137,18 @@ export async function memberNameMap(
       const user = member.user_id === null ? undefined : usersById.get(member.user_id);
       return [member.id, user?.name ?? member.email ?? 'Member'];
     }),
+  );
+}
+
+export async function listSettlements(
+  groupId: string,
+  database: SplitSyncDatabase = db,
+): Promise<SettlementRow[]> {
+  const settlements = await database.settlements
+    .where('[group_id+deleted]')
+    .equals([groupId, 0])
+    .toArray();
+  return settlements.sort(
+    (a, b) => b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id),
   );
 }

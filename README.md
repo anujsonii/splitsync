@@ -4,9 +4,9 @@ Offline-first expense splitting for India. Split group spends, settle up over
 UPI, and keep working with no internet — the local IndexedDB store is the source
 of truth, and the network is only ever a background sync.
 
-> **Status: Phases 1–2 complete.** Groups, members and expenses work fully
-> offline against IndexedDB, with every write queued for the Phase 5 sync
-> engine. See [Roadmap](#roadmap). The full README (architecture diagram, sync-engine
+> **Status: Phases 1–3 complete.** Groups, expenses, balances and UPI
+> settle-up all work with no connection, and every write is queued for the
+> Phase 5 sync engine. See [Roadmap](#roadmap). The full README (architecture diagram, sync-engine
 > write-up, screenshots) lands in Phase 9.
 
 ## Stack
@@ -82,6 +82,25 @@ hyphens, and the node id is the last field of an encoded timestamp. Fixed-width
 fields mean plain string ordering _is_ causal ordering, so the database can
 sort on the raw column.
 
+**Balances are derived, never stored.** A stored balance is a second source
+of truth that must be kept in step with every expense edit and every operation
+arriving from sync, and a stale balance is worse than a slow one. Groups are
+small, so recomputing from the rows is instant.
+
+**Debt simplification is the greedy heuristic, knowingly.** Repeatedly settle
+the largest debtor against the largest creditor: at most `n-1` payments
+instead of up to `n(n-1)/2`. Finding the true minimum is NP-hard, and greedy
+is within one payment of optimal at the group sizes that exist in real life.
+Ties break on member id so every device suggests an identical plan — otherwise
+two phones would show different settlements for the same group and both would
+look wrong.
+
+**UPI payment and recording it are separate steps, because they are.** A
+`upi://pay` link is one-way: no callback, no webhook, no status to read. The
+app hands off to the user's UPI app and never hears back, so a settlement is
+recorded only when the user says they paid — and the dialog says exactly that
+rather than implying a check it cannot perform.
+
 **TypeScript 6, not 7.** TypeScript 7 is current, but `typescript-eslint` still
 pins `typescript <6.1.0`, so type-aware linting would break. Pinned to `6.0.3`
 until that lands.
@@ -91,7 +110,7 @@ until that lands.
 - [x] **Phase 1** — Setup, tooling, PWA shell, money utilities
 - [~] **Phase 2** — Domain core done (HLC, ids, schemas, split engine); Dexie
   schema, repositories and UI pending
-- [ ] **Phase 3** — Balances, debt simplification, UPI settle-up + QR
+- [x] **Phase 3** — Balances, debt simplification, UPI settle-up + QR
 - [ ] **Phase 4** — Supabase schema, RLS policies, auth
 - [ ] **Phase 5** — Sync engine: HLC, outbox, push/pull, conflict resolution
 - [ ] **Phase 6** — Receipt OCR with per-item assignment

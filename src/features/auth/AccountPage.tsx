@@ -1,16 +1,141 @@
-import { UserRound } from 'lucide-react';
-import { EmptyState } from '@/components/EmptyState';
+import { useState, type FormEvent } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Skeleton } from '@/components/ui/skeleton';
+import { db } from '@/db/db';
+import { profileSchema } from '@/lib/schemas';
+import { updateProfile } from '@/db/repositories/profile';
+import { useWriteContext } from '@/hooks/useWriteContext';
+import { useAsyncAction } from '@/hooks/useAsyncAction';
 
-/** Sign-in, UPI ID and theme settings; built in Phases 4 and 7. */
+/**
+ * Your profile.
+ *
+ * Sign-in arrives in Phase 4; until then this edits the local user row that
+ * every group membership already points at, so adding a UPI ID here
+ * immediately makes you payable in every group you are in.
+ */
 export function AccountPage() {
+  const ctx = useWriteContext();
+  const user = useLiveQuery(
+    async () => (ctx === null ? undefined : ((await db.users.get(ctx.userId)) ?? null)),
+    [ctx],
+  );
+
+  if (ctx === null || user === undefined) {
+    return (
+      <section className="flex flex-col gap-5" aria-busy="true">
+        <h1 className="text-2xl font-semibold tracking-tight">Account</h1>
+        <Skeleton className="h-48 w-full rounded-xl" />
+      </section>
+    );
+  }
+
   return (
     <section className="flex flex-col gap-5">
-      <h1 className="text-2xl font-semibold tracking-tight">Account</h1>
-      <EmptyState
-        icon={UserRound}
-        title="Not signed in"
-        description="Magic-link and Google sign-in arrive in Phase 4. Until then everything stays on this device."
+      <div>
+        <h1 className="text-2xl font-semibold tracking-tight">Account</h1>
+        <p className="text-muted-foreground text-sm">
+          Stored on this device. Signing in arrives in a later phase.
+        </p>
+      </div>
+      <ProfileForm
+        key={user?.id ?? 'none'}
+        initialName={user?.name ?? ''}
+        initialEmail={user?.email ?? ''}
+        initialUpiId={user?.upi_id ?? ''}
       />
     </section>
+  );
+}
+
+function ProfileForm({
+  initialName,
+  initialEmail,
+  initialUpiId,
+}: {
+  readonly initialName: string;
+  readonly initialEmail: string;
+  readonly initialUpiId: string;
+}) {
+  const ctx = useWriteContext();
+  const { pending, run } = useAsyncAction();
+  const [name, setName] = useState(initialName);
+  const [email, setEmail] = useState(initialEmail);
+  const [upiId, setUpiId] = useState(initialUpiId);
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (ctx === null) {
+      return;
+    }
+    const parsed = profileSchema.safeParse({ name, email, upi_id: upiId });
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? 'Check the details above');
+      return;
+    }
+    setError(null);
+    await run(() => updateProfile(ctx, parsed.data), 'Profile saved');
+  };
+
+  return (
+    <form onSubmit={(event) => void submit(event)} className="flex flex-col gap-4" noValidate>
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="profile-name">Your name</Label>
+        <Input
+          id="profile-name"
+          value={name}
+          maxLength={40}
+          autoComplete="name"
+          onChange={(event) => {
+            setName(event.target.value);
+          }}
+        />
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="profile-email">Email</Label>
+        <Input
+          id="profile-email"
+          type="email"
+          value={email}
+          autoComplete="email"
+          placeholder="you@example.com"
+          onChange={(event) => {
+            setEmail(event.target.value);
+          }}
+        />
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="profile-upi">UPI ID</Label>
+        <Input
+          id="profile-upi"
+          value={upiId}
+          autoComplete="off"
+          placeholder="you@okaxis"
+          aria-describedby="profile-upi-hint"
+          onChange={(event) => {
+            setUpiId(event.target.value);
+          }}
+        />
+        <p id="profile-upi-hint" className="text-muted-foreground text-xs">
+          Lets others pay you back with one tap. SplitSync never sees the payment itself.
+        </p>
+      </div>
+
+      {error !== null && (
+        <p role="alert" className="text-destructive text-sm">
+          {error}
+        </p>
+      )}
+
+      <Button type="submit" disabled={pending || ctx === null} className="self-start">
+        {pending ? 'Saving…' : 'Save'}
+      </Button>
+    </form>
   );
 }
