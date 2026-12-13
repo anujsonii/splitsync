@@ -6,11 +6,13 @@
 import { main as migrations } from './migrations.test.mjs';
 import { main as merge } from './merge.test.mjs';
 import { main as tenancy } from './tenancy.test.mjs';
+import { main as identity } from './identity.test.mjs';
 
 const suites = [
   ['migrations', migrations],
   ['merge', merge],
   ['tenancy', tenancy],
+  ['identity', identity],
 ];
 
 let failures = 0;

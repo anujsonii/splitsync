@@ -17,17 +17,20 @@ materialised rows diverges from one that replays the log and neither is wrong
 by its own rule.
 
 Running the SQL rather than reading it found seven defects that were invisible
-on the page and fatal in production:
+on the page and fatal in production, and three more turned up on the live
+project once a browser was pushing to it:
 
-| What was wrong                                                                                        | What it would have done                                                                                                       |
-| ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `operations.group_id` referenced `groups`, but that row is _created by_ the trigger on `operations`   | Postgres checks the key before firing the trigger, so the first operation of any group was rejected. Sync never works, at all |
-| An edit arriving before its create aborted the push                                                   | The client retries the same batch forever; sync wedges permanently                                                            |
-| The materialise trigger ran `after insert`, but an insert policy is checked _before_ after-triggers   | A group created offline syncs its first operation; every later one in the same batch is refused                               |
-| A new account had no app identity until the operation the policy rejected for lacking one             | Nobody could ever push anything                                                                                               |
-| `jsonb_populate_record` on a null record makes absent columns explicit NULLs, which suppress defaults | Rows silently failed NOT NULL and never materialised                                                                          |
-| `ON CONFLICT DO NOTHING` makes Postgres apply the _select_ policy as a conflict check                 | An operation you cannot read is one you cannot write. Group creation failed                                                   |
-| Nothing tied an operation's `row_id` to its `group_id`                                                | Anyone removed from a group could keep editing and deleting its expenses — they still know every row id                       |
+| What was wrong                                                                                                                    | What it would have done                                                                                                                                                                                                                               |
+| --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `operations.group_id` referenced `groups`, but that row is _created by_ the trigger on `operations`                               | Postgres checks the key before firing the trigger, so the first operation of any group was rejected. Sync never works, at all                                                                                                                         |
+| An edit arriving before its create aborted the push                                                                               | The client retries the same batch forever; sync wedges permanently                                                                                                                                                                                    |
+| The materialise trigger ran `after insert`, but an insert policy is checked _before_ after-triggers                               | A group created offline syncs its first operation; every later one in the same batch is refused                                                                                                                                                       |
+| A new account had no app identity until the operation the policy rejected for lacking one                                         | Nobody could ever push anything                                                                                                                                                                                                                       |
+| `jsonb_populate_record` on a null record makes absent columns explicit NULLs, which suppress defaults                             | Rows silently failed NOT NULL and never materialised                                                                                                                                                                                                  |
+| `ON CONFLICT DO NOTHING` makes Postgres apply the _select_ policy as a conflict check                                             | An operation you cannot read is one you cannot write. Group creation failed                                                                                                                                                                           |
+| Nothing tied an operation's `row_id` to its `group_id`                                                                            | Anyone removed from a group could keep editing and deleting its expenses — they still know every row id                                                                                                                                               |
+| The insert policy judged each operation on the identity, membership and profile ownership that existed when the statement _began_ | A push is one statement whose earlier rows establish what its later rows need. Found three times, on the live project, as "16 changes stuck". Fixed by moving the checks into a deferred constraint trigger that judges what the transaction _leaves_ |
+| Nothing stopped a second device from trying to claim an account that already had a profile                                        | `users.auth_user_id` is unique, so signing in on a second device wedged its sync permanently — the one device where syncing is the whole point. Fixed in the client, by adopting the profile the account already owns                                 |
 
 ## The suites
 
@@ -36,6 +39,7 @@ on the page and fatal in production:
 | `migrations.test.mjs` | Do the migrations run, and is every table protected?                                                  |
 | `merge.test.mjs`      | Does the server's merge agree with `src/sync/merge.ts`? Same scenarios, real Postgres                 |
 | `tenancy.test.mjs`    | What can a member of one group reach of another, given that they choose both `group_id` and `row_id`? |
+| `identity.test.mjs`   | One person on two devices: is the naive second-device push refused, and the adopted one accepted?     |
 
 `harness.mjs` holds the shared setup, and documents exactly what is stubbed.
 
