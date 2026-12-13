@@ -87,6 +87,14 @@ export default defineConfig({
       },
     }),
   ],
+  build: {
+    // Raised from the 500 kB default after the routes were split. What is left
+    // in the entry chunk is React, the router, Dexie and the UI primitives —
+    // all needed before the first screen can render, so deferring any of it
+    // would only add a round trip before anything appears. 182 kB gzipped is
+    // the honest cost of that, and the warning has served its purpose.
+    chunkSizeWarningLimit: 600,
+  },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

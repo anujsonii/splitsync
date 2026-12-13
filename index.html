@@ -5,12 +5,42 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#4f46e5" />
+    <meta name="theme-color" content="#0b0b12" />
     <meta
       name="description"
       content="Split group expenses with friends, settle up over UPI, and keep working with no internet."
     />
     <title>SplitSync</title>
+    <script>
+      // Apply the theme before the first paint.
+      //
+      // This runs inline, ahead of the bundle, on purpose: if React decided the
+      // theme there would be a frame of the wrong colours on every load — the
+      // flash of white on a dark-mode phone, which looks like a bug and is
+      // genuinely unpleasant at night.
+      //
+      // Deliberately duplicated from src/app/theme.ts rather than imported.
+      // An import would be a module request, which is exactly the round trip
+      // this exists to happen before. The storage key and the three values are
+      // the contract between the two.
+      (function () {
+        try {
+          var stored = localStorage.getItem('splitsync.theme');
+          var dark =
+            stored === 'dark' ||
+            ((stored === null || stored === 'system') &&
+              window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.classList.toggle('dark', dark);
+          document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+          document
+            .querySelector('meta[name="theme-color"]')
+            .setAttribute('content', dark ? '#0b0b12' : '#ffffff');
+        } catch (error) {
+          // Private browsing can make localStorage throw. The `dark` class on
+          // <html> above is the fallback, so the app still renders.
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -32,6 +32,7 @@ import { MembersPanel } from '@/features/groups/MembersPanel';
 import { ExpenseList } from '@/features/expenses/ExpenseList';
 import { ExpenseDialog } from '@/features/expenses/ExpenseDialog';
 import { ReceiptScanner } from '@/features/receipts/ReceiptScanner';
+import { ExportButton } from '@/features/export/ExportButton';
 import { BalancesPanel } from '@/features/settle/BalancesPanel';
 import { useGroupLedger } from '@/features/settle/useBalances';
 
@@ -171,6 +172,11 @@ export function GroupDetailPage() {
             }}
             onDelete={setDeletingExpense}
           />
+          {expenses.length > 0 ? (
+            <div className="flex justify-center pt-2">
+              <ExportButton groupId={groupId} groupName={group.name} names={names} />
+            </div>
+          ) : null}
         </TabsContent>
 
         <TabsContent value="balances" className="mt-4">

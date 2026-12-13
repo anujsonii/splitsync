@@ -57,6 +57,14 @@ export default tseslint.config(
     },
   },
   {
+    // The route manifest is a table of routes, not a component module: it
+    // exports the route objects and the lazy wrappers the router needs. Fast
+    // Refresh cannot preserve state across an edit to a route table anyway, so
+    // the rule has nothing to protect here.
+    files: ['src/app/router.tsx'],
+    rules: { 'react-refresh/only-export-components': 'off' },
+  },
+  {
     // Config files are plain JS run by Node, outside the app's TS project.
     files: ['*.js', '*.config.ts'],
     extends: [tseslint.configs.disableTypeChecked],

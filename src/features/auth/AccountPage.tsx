@@ -9,13 +9,20 @@ import { profileSchema } from '@/lib/schemas';
 import { updateProfile } from '@/db/repositories/profile';
 import { useWriteContext } from '@/hooks/useWriteContext';
 import { useAsyncAction } from '@/hooks/useAsyncAction';
+import { SignInPanel } from '@/features/auth/SignInPanel';
+import { ThemeToggle } from '@/app/ThemeToggle';
+import { Separator } from '@/components/ui/separator';
 
 /**
- * Your profile.
+ * Your profile, and signing in.
  *
- * Sign-in arrives in Phase 4; until then this edits the local user row that
- * every group membership already points at, so adding a UPI ID here
- * immediately makes you payable in every group you are in.
+ * The profile form edits the local user row that every group membership
+ * already points at, so adding a UPI ID here immediately makes you payable in
+ * every group you are in — whether or not you have an account.
+ *
+ * Signing in is below it, and deliberately so. The app works completely
+ * without an account; an account is what lets a second device see the same
+ * groups. Putting sign-in first would imply the opposite.
  */
 export function AccountPage() {
   const ctx = useWriteContext();
@@ -38,7 +45,7 @@ export function AccountPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Account</h1>
         <p className="text-muted-foreground text-sm">
-          Stored on this device. Signing in arrives in a later phase.
+          Stored on this device. Sign in below to sync it across your devices.
         </p>
       </div>
       <ProfileForm
@@ -47,6 +54,14 @@ export function AccountPage() {
         initialEmail={user?.email ?? ''}
         initialUpiId={user?.upi_id ?? ''}
       />
+
+      <Separator />
+
+      <ThemeToggle />
+
+      <Separator />
+
+      <SignInPanel />
     </section>
   );
 }

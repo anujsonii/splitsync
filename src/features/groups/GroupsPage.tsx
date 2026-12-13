@@ -1,6 +1,7 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { UsersRound } from 'lucide-react';
 import { EmptyState } from '@/components/EmptyState';
+import { InstallPrompt } from '@/app/InstallPrompt';
 import { Skeleton } from '@/components/ui/skeleton';
 import { routes } from '@/app/routes';
 import { formatPaise } from '@/lib/money';
@@ -32,6 +33,8 @@ export function GroupsPage() {
       </div>
 
       <OverallBalanceCard currentUserId={ctx?.userId ?? null} />
+
+      <InstallPrompt />
 
       {/* undefined means the query has not resolved; [] means genuinely empty. */}
       {summaries === undefined ? (
