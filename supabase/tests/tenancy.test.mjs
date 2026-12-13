@@ -500,6 +500,61 @@ export async function main() {
     );
   }
 
+  // Signed in by magic link once, by Google later: two auth accounts, and the
+  // outbox holds a link operation for each. Last writer wins settles it, but
+  // only if nothing judges the moment in between.
+  {
+    const OLD_AUTH = '00000000-0000-4000-8000-0000000001d0';
+    const NEW_AUTH = '00000000-0000-4000-8000-000000000205';
+    const TWICE = '11111111-1111-4111-8111-11111111aaaa';
+    await db.exec(`insert into auth.users (id, email) values
+      ('${OLD_AUTH}', 'twice@example.com'), ('${NEW_AUTH}', 'twice@example.com');`);
+    try {
+      await push(db, NEW_AUTH, TWICE, [
+        {
+          table: 'users',
+          row: TWICE,
+          fields: {
+            name: 'Twice',
+            email: null,
+            upi_id: null,
+            avatar_url: null,
+            auth_user_id: null,
+            updated_by: TWICE,
+            updated_at: AT,
+            deleted: 0,
+          },
+          hlc: hlc(60, 0, 'ttt'),
+        },
+        { table: 'users', row: TWICE, fields: { auth_user_id: OLD_AUTH }, hlc: hlc(61, 0, 'ttt') },
+        { table: 'users', row: TWICE, fields: { auth_user_id: NEW_AUTH }, hlc: hlc(62, 0, 'ttt') },
+      ]);
+      const { rows } = await db.query('select auth_user_id from public.users where id = $1', [
+        TWICE,
+      ]);
+      test.equal('two sign-ins in one push leave the profile with the newer account', rows[0], {
+        auth_user_id: NEW_AUTH,
+      });
+    } catch (error) {
+      test.fail('two sign-ins in one push leave the profile with the newer account', error.message);
+    }
+  }
+
+  // And deferring that check must not make a claimed profile takeable.
+  await refused(
+    'a profile already claimed by another account cannot be taken over',
+    MALLORY_AUTH,
+    ALICE,
+    [
+      {
+        table: 'users',
+        row: ALICE,
+        fields: { auth_user_id: MALLORY_AUTH },
+        hlc: hlc(63, 0, 'bbb'),
+      },
+    ],
+  );
+
   // ---- reading ------------------------------------------------------------
 
   const expenses = await asUser(db, MALLORY_AUTH, () =>
