@@ -49,7 +49,7 @@ export function useSession(): SessionState {
       }
       const ctx = await getWriteContext();
 
-      const adoption = await reconcileIdentity(db, ctx.userId, async () => {
+      const adoption = await reconcileIdentity(db, ctx.userId, next.user.id, async () => {
         // `rpc` is typed from a generated `Database` type this project does
         // not have, so it widens to `any`. Narrowing it here keeps that `any`
         // from leaking any further than this line.

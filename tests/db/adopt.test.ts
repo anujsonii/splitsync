@@ -22,6 +22,7 @@ const p = (value: number): Paise => signedPaise(value);
 
 const LOCAL = 'user-1';
 const SERVER = 'profile-from-device-a';
+const ACCOUNT = 'auth-account-1';
 
 let harness: TestHarness;
 
@@ -130,15 +131,30 @@ describe('adoptProfile', () => {
     expect(mine).toHaveLength(1);
   });
 
-  it('leaves a profile that already belongs to another account alone', async () => {
+  it('leaves a profile that belongs to another account alone', async () => {
     const { db } = harness;
     await db.users.update(LOCAL, { auth_user_id: 'some-other-account' });
 
-    const result = await adoptProfile(db, LOCAL, SERVER);
+    const result = await adoptProfile(db, LOCAL, SERVER, ACCOUNT);
 
     expect(result.adopted).toBe(false);
     expect(await db.users.get(LOCAL)).toBeDefined();
     expect(await db.users.get(SERVER)).toBeUndefined();
+  });
+
+  it('still adopts when this device already claimed the account locally', async () => {
+    // The state every device that signed in before this existed is in: it
+    // wrote `auth_user_id` to its own row optimistically, and the server has
+    // refused every push since. Refusing to adopt here would leave exactly
+    // the devices this is for permanently stuck.
+    const { db } = harness;
+    await db.users.update(LOCAL, { auth_user_id: ACCOUNT });
+
+    const result = await adoptProfile(db, LOCAL, SERVER, ACCOUNT);
+
+    expect(result.adopted).toBe(true);
+    expect(await db.users.get(LOCAL)).toBeUndefined();
+    expect((await db.meta.get(META_KEYS.currentUserId))?.value).toBe(SERVER);
   });
 
   it('does nothing when the ids already match', async () => {
@@ -173,18 +189,20 @@ describe('adoptProfile', () => {
 
 describe('reconcileIdentity', () => {
   it('adopts when the server reports a different profile', async () => {
-    const result = await reconcileIdentity(harness.db, LOCAL, () => Promise.resolve(SERVER));
+    const result = await reconcileIdentity(harness.db, LOCAL, ACCOUNT, () =>
+      Promise.resolve(SERVER),
+    );
     expect(result.adopted).toBe(true);
   });
 
   it('does not adopt when the account owns no profile yet', async () => {
-    const result = await reconcileIdentity(harness.db, LOCAL, () => Promise.resolve(null));
+    const result = await reconcileIdentity(harness.db, LOCAL, ACCOUNT, () => Promise.resolve(null));
     expect(result.adopted).toBe(false);
     expect(await harness.db.users.get(LOCAL)).toBeDefined();
   });
 
   it('treats a failed lookup as unknown, never as "no profile"', async () => {
-    const result = await reconcileIdentity(harness.db, LOCAL, () =>
+    const result = await reconcileIdentity(harness.db, LOCAL, ACCOUNT, () =>
       Promise.reject(new Error('offline')),
     );
     expect(result.adopted).toBe(false);

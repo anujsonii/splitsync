@@ -23,9 +23,15 @@ import { getDeviceId } from '@/sync/device';
  * from here yet, because pushing needs a session and this is the first one,
  * so no history anywhere disagrees with the rewrite.
  *
- * Only ever done for a profile that has never been linked. A device whose
- * profile already belongs to another account has synced under that identity,
- * and rewriting its history would be a different, much less safe thing.
+ * Only ever done for a profile that belongs to nobody, or to the account
+ * signing in. A device whose profile belongs to a *different* account has
+ * synced under that identity, and rewriting its history would be a different
+ * and much less safe thing.
+ *
+ * Note "or to the account signing in": a device that signed in before this
+ * existed has already written `auth_user_id` to its own local row, optimis-
+ * tically, and had every push since refused. That is precisely the device
+ * this is for, so a locally-claimed profile is not a reason to refuse.
  */
 
 export interface AdoptionResult {
@@ -102,6 +108,7 @@ export async function adoptProfile(
   database: SplitSyncDatabase,
   localProfileId: string,
   serverProfileId: string,
+  authUserId: string | null = null,
 ): Promise<AdoptionResult> {
   const unchanged: AdoptionResult = {
     adopted: false,
@@ -114,8 +121,8 @@ export async function adoptProfile(
   }
 
   const local = await database.users.get(localProfileId);
-  if (local !== undefined && local.auth_user_id !== null) {
-    // Already linked, to a different account. Not ours to rewrite.
+  if (local !== undefined && local.auth_user_id !== null && local.auth_user_id !== authUserId) {
+    // Linked to someone else's account. Not ours to rewrite.
     return unchanged;
   }
 
@@ -201,6 +208,7 @@ export async function adoptProfile(
 export async function reconcileIdentity(
   database: SplitSyncDatabase,
   localProfileId: string,
+  authUserId: string | null,
   lookup: () => Promise<string | null>,
 ): Promise<AdoptionResult> {
   let owned: string | null;
@@ -214,5 +222,5 @@ export async function reconcileIdentity(
     return { adopted: false, from: localProfileId, to: localProfileId };
   }
 
-  return adoptProfile(database, localProfileId, owned);
+  return adoptProfile(database, localProfileId, owned, authUserId);
 }
