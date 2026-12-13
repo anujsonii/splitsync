@@ -1,0 +1,80 @@
+name: CI
+
+# Runs on every push and pull request. The whole point of `npm run verify`
+# existing as one script is that CI and a developer's machine run exactly the
+# same checks -- a CI that checks something different is a CI that lets
+# something through.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  # A new push supersedes the run in progress for the same branch: there is no
+  # value in finishing a check on code nobody will merge.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Format, lint, types, unit tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # Read from .nvmrc, so CI cannot drift from local development.
+          node-version-file: .nvmrc
+          cache: npm
+
+      # `npm ci` rather than `npm install`: it installs exactly the lockfile
+      # and fails if package.json and the lock disagree, which is the check
+      # you want before publishing anything.
+      - run: npm ci
+
+      - run: npm run verify
+        env:
+          # Deliberately unset. The build must succeed with no Supabase
+          # credentials, because that is the local-only mode the app ships
+          # with -- if this job needed secrets, the app would not really be
+          # offline-first.
+          VITE_SUPABASE_URL: ''
+          VITE_SUPABASE_ANON_KEY: ''
+
+  e2e:
+    name: End-to-end
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Separate job, not a step of `verify`: it needs a 100 MB browser download
+    # and takes far longer, so keeping it apart means a formatting mistake
+    # fails in under two minutes instead of fifteen.
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      # Only Chromium, and with its system dependencies. The suite asserts
+      # offline behaviour through a service worker, which needs a real browser
+      # rather than three of them.
+      - run: npx playwright install --with-deps chromium
+
+      - run: npm run test:e2e
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7
