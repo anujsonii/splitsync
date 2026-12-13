@@ -19,7 +19,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
-    "verify": "npm run format:check && npm run lint && npm run typecheck && npm run test && npm run build"
+    "verify": "npm run format:check && npm run lint && npm run typecheck && npm run test && npm run build",
+    "predev": "node scripts/copy-tesseract.mjs",
+    "prebuild": "node scripts/copy-tesseract.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
@@ -36,6 +38,7 @@
     "react-router-dom": "^7.18.7",
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.3",
+    "tesseract.js": "^7.0.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

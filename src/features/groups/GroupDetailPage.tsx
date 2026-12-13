@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, MoreVertical, Plus } from 'lucide-react';
+import { ArrowLeft, MoreVertical, Plus, ScanLine } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -31,6 +31,7 @@ import { useExpenses, useGroup, useMemberNames, useMembers } from '@/features/gr
 import { MembersPanel } from '@/features/groups/MembersPanel';
 import { ExpenseList } from '@/features/expenses/ExpenseList';
 import { ExpenseDialog } from '@/features/expenses/ExpenseDialog';
+import { ReceiptScanner } from '@/features/receipts/ReceiptScanner';
 import { BalancesPanel } from '@/features/settle/BalancesPanel';
 import { useGroupLedger } from '@/features/settle/useBalances';
 
@@ -49,6 +50,7 @@ export function GroupDetailPage() {
 
   const [editing, setEditing] = useState<ExpenseRow | undefined>(undefined);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
   const [deletingExpense, setDeletingExpense] = useState<ExpenseRow | null>(null);
   const [confirmDeleteGroup, setConfirmDeleteGroup] = useState(false);
 
@@ -137,17 +139,29 @@ export function GroupDetailPage() {
         </TabsList>
 
         <TabsContent value="expenses" className="mt-4 flex flex-col gap-4">
-          <Button
-            type="button"
-            disabled={!canAddExpense}
-            onClick={() => {
-              setEditing(undefined);
-              setDialogOpen(true);
-            }}
-          >
-            <Plus aria-hidden="true" className="size-4" />
-            Add expense
-          </Button>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              className="flex-1"
+              disabled={!canAddExpense}
+              onClick={() => {
+                setEditing(undefined);
+                setDialogOpen(true);
+              }}
+            >
+              <Plus aria-hidden="true" className="size-4" />
+              Add expense
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!canAddExpense}
+              onClick={() => setScannerOpen(true)}
+            >
+              <ScanLine aria-hidden="true" className="size-4" />
+              Scan receipt
+            </Button>
+          </div>
           <ExpenseList
             expenses={expenses}
             names={names}
@@ -167,6 +181,14 @@ export function GroupDetailPage() {
           <MembersPanel groupId={groupId} members={members} names={names} />
         </TabsContent>
       </Tabs>
+
+      <ReceiptScanner
+        groupId={groupId}
+        memberIds={memberIds}
+        names={names}
+        open={scannerOpen}
+        onOpenChange={setScannerOpen}
+      />
 
       <ExpenseDialog
         groupId={groupId}

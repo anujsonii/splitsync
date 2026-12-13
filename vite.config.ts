@@ -16,14 +16,49 @@ export default defineConfig({
       injectRegister: 'auto',
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
-        // tesseract.js language data (Phase 6) is multi-megabyte; the default
-        // 2 MiB cap would silently skip it.
-        maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
+        // Tesseract's cores are deliberately NOT precached. They are ~19 MB on
+        // disk because three WebAssembly variants ship and the browser picks
+        // one at runtime; precaching would make installing the app download
+        // all of them, including the two it will never use. They are cached
+        // on first use instead, by the runtime rule below.
+        globIgnores: ['**/tesseract/**'],
         navigateFallback: 'index.html',
+        // The OCR assets are the exception to that fallback: a missed asset
+        // must 404 rather than quietly resolve to index.html, which would hand
+        // the worker an HTML page and fail with something unrecognisable.
+        navigateFallbackDenylist: [/^\/tesseract\//],
         cleanupOutdatedCaches: true,
+        runtimeCaching: [
+          {
+            // Self-hosted worker and WebAssembly cores. Cache-first and
+            // effectively permanent: they are immutable for a given build, and
+            // re-downloading 3 MB of WebAssembly per scan would make the
+            // feature unusable on a phone.
+            urlPattern: ({ url }) => url.pathname.startsWith('/tesseract/'),
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'tesseract-core',
+              expiration: { maxEntries: 8, maxAgeSeconds: 60 * 60 * 24 * 365 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+          {
+            // The trained language model, which tesseract.js fetches from
+            // jsdelivr. This is the one piece that cannot be bundled: it is
+            // not in the npm package, and at ~10 MB it has no business in a
+            // repository. Cached here so a second scan works with no network.
+            urlPattern: /^https:\/\/cdn\.jsdelivr\.net\/npm\/@tesseract\.js-data\//,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'tesseract-lang',
+              expiration: { maxEntries: 4, maxAgeSeconds: 60 * 60 * 24 * 365 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+        ],
       },
       // Keep `vite dev` fast; service-worker behaviour is verified against
-      // `vite build && vite preview` (see README) and polished in Phase 7.
+      // `vite build && vite preview` (see README).
       devOptions: { enabled: false, type: 'module' },
       manifest: {
         id: '/',

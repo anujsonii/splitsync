@@ -36,3 +36,6 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
+
+# Copied out of node_modules by scripts/copy-tesseract.mjs
+public/tesseract/
