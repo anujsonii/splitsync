@@ -186,6 +186,85 @@ export async function main() {
     test.fail('a group created offline syncs in one batch', error.message);
   }
 
+  // A day of offline use, synced only after signing in -- the path this app
+  // exists for, and the one that is hardest to authorise.
+  //
+  // The device wrote its profile when it was first opened, and attributed
+  // everything since to that local id. Signing in happened last, so the
+  // operation that links the profile to the account is the LAST item in the
+  // outbox -- behind every operation that needs the identity it establishes.
+  {
+    const DEV = '11111111-1111-4111-8111-11111111de01';
+    const DEV_AUTH = '00000000-0000-4000-8000-00000000de01';
+    const G = '22222222-2222-4222-8222-22222222de01';
+    const M = '33333333-3333-4333-8333-33333333de01';
+    await db.exec(`insert into auth.users (id, email) values ('${DEV_AUTH}', 'dev@example.com');`);
+    try {
+      await push(db, DEV_AUTH, DEV, [
+        {
+          table: 'users',
+          row: DEV,
+          fields: {
+            name: 'Offline',
+            email: null,
+            upi_id: null,
+            avatar_url: null,
+            auth_user_id: null,
+            updated_by: DEV,
+            updated_at: AT,
+            deleted: 0,
+          },
+          hlc: hlc(40, 0, 'ddd'),
+        },
+        {
+          table: 'groups',
+          row: G,
+          group_id: G,
+          fields: {
+            name: 'Trip',
+            emoji: '\u{1F9FE}',
+            created_by: DEV,
+            created_at: AT,
+            invite_code: 'trip-code',
+            updated_by: DEV,
+            updated_at: AT,
+            deleted: 0,
+          },
+          hlc: hlc(41, 0, 'ddd'),
+        },
+        {
+          table: 'group_members',
+          row: M,
+          group_id: G,
+          fields: {
+            group_id: G,
+            user_id: DEV,
+            guest_name: null,
+            email: null,
+            joined_at: AT,
+            updated_by: DEV,
+            updated_at: AT,
+            deleted: 0,
+          },
+          hlc: hlc(42, 0, 'ddd'),
+        },
+        // ... and only now does the person sign in.
+        {
+          table: 'users',
+          row: DEV,
+          fields: { auth_user_id: DEV_AUTH, email: 'dev@example.com' },
+          hlc: hlc(99, 0, 'ddd'),
+        },
+      ]);
+      const { rows } = await db.query('select name from public.groups where id = $1', [G]);
+      test.equal('a day of offline use syncs when the sign-in is the last operation', rows[0], {
+        name: 'Trip',
+      });
+    } catch (error) {
+      test.fail('a day of offline use syncs when the sign-in is the last operation', error.message);
+    }
+  }
+
   // Mallory sets herself up the same way, legitimately.
   await push(db, MALLORY_AUTH, MALLORY, [
     {
@@ -385,6 +464,41 @@ export async function main() {
     ],
     'row-level security',
   );
+
+  // Deferring identity must not mean skipping it: a signed-in caller who never
+  // links a profile has no app identity at commit either, and that has to be a
+  // refusal rather than a free pass.
+  {
+    const DRIFTER_AUTH = '00000000-0000-4000-8000-00000000d71f';
+    const DRIFTER = '11111111-1111-4111-8111-11111111d71f';
+    await db.exec(
+      `insert into auth.users (id, email) values ('${DRIFTER_AUTH}', 'd@example.com');`,
+    );
+    await refused(
+      'a caller who never links a profile is still refused',
+      DRIFTER_AUTH,
+      DRIFTER,
+      [
+        {
+          table: 'groups',
+          row: '22222222-2222-4222-8222-22222222d71f',
+          group_id: '22222222-2222-4222-8222-22222222d71f',
+          fields: {
+            name: 'Ghost',
+            emoji: '\u{1F47B}',
+            created_by: DRIFTER,
+            created_at: AT,
+            invite_code: 'ghost-code',
+            updated_by: DRIFTER,
+            updated_at: AT,
+            deleted: 0,
+          },
+          hlc: hlc(50, 0, 'ggg'),
+        },
+      ],
+      'no profile on the server yet',
+    );
+  }
 
   // ---- reading ------------------------------------------------------------
 
