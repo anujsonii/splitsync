@@ -35,20 +35,34 @@ const buttonVariants = cva(
   },
 );
 
-function Button({
-  className,
-  variant = 'default',
-  size = 'default',
-  asChild = false,
-  ...props
-}: React.ComponentProps<'button'> &
+export type ButtonProps = React.ComponentProps<'button'> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean;
-  }) {
+  };
+
+/**
+ * `forwardRef` is load-bearing, not boilerplate.
+ *
+ * shadcn/ui ships this component as a plain function, because React 19 treats
+ * `ref` as an ordinary prop. On React 18 — which this project is on — it is
+ * not: React drops a `ref` given to a function component. Radix passes one
+ * through `asChild` to find the DOM node it anchors a popover to, so without
+ * this the dropdown menu mounted with no anchor and Floating UI parked it at
+ * `translate(0, -200%)`: open, in the DOM, and off the top-left of the
+ * screen. The trigger looked dead.
+ *
+ * The same applies to focus return from a dialog, which Radix restores to the
+ * trigger element it was handed.
+ */
+const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+  { className, variant = 'default', size = 'default', asChild = false, ...props },
+  ref,
+) {
   const Comp = asChild ? Slot.Root : 'button';
 
   return (
     <Comp
+      ref={ref}
       data-slot="button"
       data-variant={variant}
       data-size={size}
@@ -56,6 +70,6 @@ function Button({
       {...props}
     />
   );
-}
+});
 
 export { Button, buttonVariants };
